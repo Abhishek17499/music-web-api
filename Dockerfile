@@ -1,4 +1,4 @@
-FROM node:20-bookworm-slim
+FROM node:22-bookworm-slim
 
 # Install Python, pip, and ffmpeg for yt-dlp
 RUN apt-get update && apt-get install -y \
