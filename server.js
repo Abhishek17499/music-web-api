@@ -1,0 +1,336 @@
+const express = require('express');
+const cors = require('cors');
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
+require('dotenv').config();
+
+const { supabase } = require('./services/supabase');
+const { processYoutubeSong } = require('./services/downloader');
+const { syncAllSources, startSyncScheduler } = require('./services/syncWorker');
+const { uploadFile, deleteFile, isR2Configured } = require('./services/storage');
+
+const app = express();
+const PORT = process.env.PORT || 5000;
+
+// Middlewares
+app.use(cors());
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+// Multer for manual file uploads
+const upload = multer({
+  dest: path.join(__dirname, 'temp', 'uploads'),
+  limits: { fileSize: 50 * 1024 * 1024 } // 50MB max
+});
+
+// Ensure temp upload dir exists
+const uploadDir = path.join(__dirname, 'temp', 'uploads');
+if (!fs.existsSync(uploadDir)) {
+  fs.mkdirSync(uploadDir, { recursive: true });
+}
+
+/* ==========================================================================
+   PUBLIC MUSIC API ENDPOINTS (For Mobile App / Web Player)
+   ========================================================================== */
+
+// 1. GET /api/songs - List all songs (with pagination & sorting)
+app.get('/api/songs', async (req, res) => {
+  try {
+    const page = parseInt(req.query.page) || 1;
+    const limit = parseInt(req.query.limit) || 20;
+    const start = (page - 1) * limit;
+    const end = start + limit - 1;
+
+    const { data, count, error } = await supabase
+      .from('songs')
+      .select('*', { count: 'exact' })
+      .eq('status', 'published')
+      .order('created_at', { ascending: false })
+      .range(start, end);
+
+    if (error) throw error;
+
+    res.json({
+      success: true,
+      page,
+      limit,
+      total: count,
+      storage_provider: isR2Configured ? 'cloudflare_r2' : 'supabase',
+      data
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 2. GET /api/songs/search?q=query - Search songs by title or artist
+app.get('/api/songs/search', async (req, res) => {
+  try {
+    const query = req.query.q;
+    if (!query) {
+      return res.status(400).json({ success: false, error: 'Query parameter "q" is required' });
+    }
+
+    const { data, error } = await supabase
+      .from('songs')
+      .select('*')
+      .or(`title.ilike.%${query}%,artist.ilike.%${query}%`)
+      .order('created_at', { ascending: false })
+      .limit(30);
+
+    if (error) throw error;
+
+    res.json({ success: true, count: data.length, data });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 3. GET /api/songs/:id - Get single song details
+app.get('/api/songs/:id', async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from('songs')
+      .select('*')
+      .eq('id', req.params.id)
+      .single();
+
+    if (error || !data) {
+      return res.status(404).json({ success: false, error: 'Song not found' });
+    }
+
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 4. GET /api/stream/:id - Stream audio or redirect to storage URL (Cloudflare CDN / Supabase)
+app.get('/api/stream/:id', async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from('songs')
+      .select('audio_url')
+      .eq('id', req.params.id)
+      .single();
+
+    if (error || !data || !data.audio_url) {
+      return res.status(404).json({ success: false, error: 'Audio not found' });
+    }
+
+    res.redirect(data.audio_url);
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/* ==========================================================================
+   ADMIN PANEL ENDPOINTS
+   ========================================================================== */
+
+// 5. POST /api/admin/songs/youtube - Download & Add single YouTube song
+app.post('/api/admin/songs/youtube', async (req, res) => {
+  try {
+    const { url } = req.body;
+    if (!url) {
+      return res.status(400).json({ success: false, error: 'YouTube URL is required' });
+    }
+
+    console.log(`[Admin] Manual YouTube request: ${url}`);
+    const result = await processYoutubeSong(url, 'manual');
+    res.json({ success: true, result });
+  } catch (err) {
+    console.error('[Admin] YouTube download error:', err.message);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6. POST /api/admin/songs/upload - Manual Audio File & Cover Upload
+app.post('/api/admin/songs/upload', upload.fields([
+  { name: 'audio', maxCount: 1 },
+  { name: 'cover', maxCount: 1 }
+]), async (req, res) => {
+  try {
+    const { title, artist, album } = req.body;
+    const audioFile = req.files['audio'] ? req.files['audio'][0] : null;
+    const coverFile = req.files['cover'] ? req.files['cover'][0] : null;
+
+    if (!title || !audioFile) {
+      return res.status(400).json({ success: false, error: 'Title and audio file are required' });
+    }
+
+    const fileExt = path.extname(audioFile.originalname) || '.mp3';
+    const uniqueId = `manual_${Date.now()}`;
+    const audioFileName = `${uniqueId}${fileExt}`;
+
+    // Upload audio to Storage (Cloudflare R2 or Supabase)
+    const audioBuffer = fs.readFileSync(audioFile.path);
+    const audioResult = await uploadFile(audioFileName, audioBuffer, audioFile.mimetype || 'audio/mpeg', 'audio');
+    fs.unlinkSync(audioFile.path);
+
+    // Upload cover if provided
+    let coverUrl = '';
+    if (coverFile) {
+      const coverExt = path.extname(coverFile.originalname) || '.jpg';
+      const coverFileName = `${uniqueId}${coverExt}`;
+      const coverBuffer = fs.readFileSync(coverFile.path);
+      const coverResult = await uploadFile(coverFileName, coverBuffer, coverFile.mimetype || 'image/jpeg', 'covers');
+      fs.unlinkSync(coverFile.path);
+      coverUrl = coverResult.url;
+    }
+
+    // Insert to DB
+    const { data: newSong, error: dbErr } = await supabase
+      .from('songs')
+      .insert([
+        {
+          title,
+          artist: artist || 'Unknown Artist',
+          album: album || 'Single',
+          audio_url: audioResult.url,
+          thumbnail_url: coverUrl,
+          source: 'manual',
+          status: 'published'
+        }
+      ])
+      .select()
+      .single();
+
+    if (dbErr) throw dbErr;
+
+    res.json({ success: true, song: newSong });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 7. DELETE /api/admin/songs/:id - Delete Song
+app.delete('/api/admin/songs/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const { data: song } = await supabase
+      .from('songs')
+      .select('audio_url, thumbnail_url, youtube_id')
+      .eq('id', id)
+      .single();
+
+    if (song && song.audio_url) {
+      const parts = song.audio_url.split('/');
+      const fileName = parts.pop();
+      const category = parts.pop() || 'audio';
+      const key = `${category}/${fileName}`;
+      await deleteFile(key, 'audio', isR2Configured ? 'cloudflare_r2' : 'supabase');
+    }
+
+    const { error } = await supabase.from('songs').delete().eq('id', id);
+    if (error) throw error;
+
+    res.json({ success: true, message: 'Song deleted successfully' });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 8. GET /api/admin/sources - Get tracked YouTube channels / playlists
+app.get('/api/admin/sources', async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from('tracked_sources')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) throw error;
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 9. POST /api/admin/sources - Add tracked YouTube channel / playlist
+app.post('/api/admin/sources', async (req, res) => {
+  try {
+    let { name, source_type, source_id, auto_download } = req.body;
+    if (!source_id) {
+      return res.status(400).json({
+        success: false,
+        error: 'source_id is required'
+      });
+    }
+
+    // Auto-clean source_id if full URL was pasted
+    source_id = source_id.trim();
+    if (source_id.includes('list=')) {
+      source_id = source_id.split('list=')[1].split('&')[0];
+      source_type = 'playlist';
+    } else if (source_id.includes('channel/')) {
+      source_id = source_id.split('channel/')[1].split('/')[0].split('?')[0];
+      source_type = 'channel';
+    }
+
+    if (!name || name.startsWith('http')) {
+      name = source_type === 'playlist' ? `Playlist (${source_id.substring(0, 8)}...)` : `Channel (${source_id.substring(0, 8)}...)`;
+    }
+
+    const { data, error } = await supabase
+      .from('tracked_sources')
+      .insert([
+        {
+          name,
+          source_type,
+          source_id,
+          auto_download: auto_download !== undefined ? auto_download : true
+        }
+      ])
+      .select()
+      .single();
+
+    if (error) throw error;
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 10. DELETE /api/admin/sources/:id - Delete tracked source
+app.delete('/api/admin/sources/:id', async (req, res) => {
+  try {
+    const { error } = await supabase
+      .from('tracked_sources')
+      .delete()
+      .eq('id', req.params.id);
+
+    if (error) throw error;
+    res.json({ success: true, message: 'Tracked source removed' });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 11. POST /api/admin/sync - Manually trigger YouTube check
+app.post('/api/admin/sync', async (req, res) => {
+  try {
+    syncAllSources()
+      .then(result => console.log('[Admin] Manual sync completed:', result))
+      .catch(err => console.error('[Admin] Manual sync error:', err));
+
+    res.json({ success: true, message: 'YouTube sync started in background' });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Start Server
+app.listen(PORT, () => {
+  console.log(`===============================================`);
+  console.log(`🎵 Music API & Admin Server running on port ${PORT}`);
+  console.log(`📡 Admin Panel: http://localhost:${PORT}`);
+  console.log(`🚀 REST API:   http://localhost:${PORT}/api/songs`);
+  console.log(`☁️ Storage Provider: ${isR2Configured ? 'Cloudflare R2' : 'Supabase Storage'}`);
+  console.log(`===============================================`);
+
+  const syncInterval = parseInt(process.env.SYNC_INTERVAL_MINUTES) || 60;
+  startSyncScheduler(syncInterval);
+});

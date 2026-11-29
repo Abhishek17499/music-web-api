@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Music API & Admin Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    body { background-color: #0f172a; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }
+    .glass { background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.08); }
+  </style>
+</head>
+<body class="min-h-screen pb-16">
+
+  <!-- Navbar -->
+  <header class="glass sticky top-0 z-50 px-6 py-4 flex items-center justify-between border-b border-slate-800">
+    <div class="flex items-center space-x-3">
+      <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-500 to-pink-500 flex items-center justify-center text-white shadow-lg">
+        <i class="fa-solid fa-music text-lg"></i>
+      </div>
+      <div>
+        <h1 class="text-xl font-bold tracking-tight">Music Hub & API</h1>
+        <p class="text-xs text-slate-400">Powered by Supabase & yt-dlp</p>
+      </div>
+    </div>
+    <div class="flex items-center space-x-3">
+      <button onclick="triggerSync()" id="syncBtn" class="flex items-center space-x-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-sm font-medium transition shadow-md">
+        <i class="fa-solid fa-rotate"></i>
+        <span>Sync YouTube Now</span>
+      </button>
+      <a href="/api/songs" target="_blank" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-sm font-medium border border-slate-700 transition">
+        <i class="fa-solid fa-code mr-1.5"></i> View API
+      </a>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="max-w-7xl mx-auto px-6 mt-8 space-y-8">
+
+    <!-- Notification Toast -->
+    <div id="toast" class="hidden fixed bottom-6 right-6 z-50 glass px-5 py-3 rounded-xl shadow-2xl flex items-center space-x-3 transition-all">
+      <span id="toastIcon"></span>
+      <span id="toastMsg" class="text-sm font-medium"></span>
+    </div>
+
+    <!-- Stats Grid -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div class="glass p-5 rounded-2xl flex items-center justify-between">
+        <div>
+          <p class="text-xs uppercase tracking-wider text-slate-400 font-semibold">Total Songs</p>
+          <h3 id="statTotalSongs" class="text-3xl font-extrabold text-white mt-1">--</h3>
+        </div>
+        <div class="w-12 h-12 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center text-xl">
+          <i class="fa-solid fa-compact-disc"></i>
+        </div>
+      </div>
+      <div class="glass p-5 rounded-2xl flex items-center justify-between">
+        <div>
+          <p class="text-xs uppercase tracking-wider text-slate-400 font-semibold">YouTube Auto-Synced</p>
+          <h3 id="statAutoSongs" class="text-3xl font-extrabold text-red-400 mt-1">--</h3>
+        </div>
+        <div class="w-12 h-12 rounded-xl bg-red-500/10 text-red-400 flex items-center justify-center text-xl">
+          <i class="fa-brands fa-youtube"></i>
+        </div>
+      </div>
+      <div class="glass p-5 rounded-2xl flex items-center justify-between">
+        <div>
+          <p class="text-xs uppercase tracking-wider text-slate-400 font-semibold">Tracked Sources</p>
+          <h3 id="statSources" class="text-3xl font-extrabold text-emerald-400 mt-1">--</h3>
+        </div>
+        <div class="w-12 h-12 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center text-xl">
+          <i class="fa-solid fa-satellite-dish"></i>
+        </div>
+      </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <div class="flex space-x-2 border-b border-slate-800 pb-3">
+      <button onclick="switchTab('library')" id="tabBtn-library" class="px-5 py-2.5 rounded-xl font-medium text-sm transition bg-indigo-600 text-white shadow">
+        <i class="fa-solid fa-list-music mr-2"></i> Music Library
+      </button>
+      <button onclick="switchTab('add')" id="tabBtn-add" class="px-5 py-2.5 rounded-xl font-medium text-sm transition text-slate-400 hover:text-white hover:bg-slate-800">
+        <i class="fa-solid fa-plus-circle mr-2"></i> Add Music
+      </button>
+      <button onclick="switchTab('tracker')" id="tabBtn-tracker" class="px-5 py-2.5 rounded-xl font-medium text-sm transition text-slate-400 hover:text-white hover:bg-slate-800">
+        <i class="fa-brands fa-youtube mr-2"></i> Auto-Sync Channels
+      </button>
+      <button onclick="switchTab('api-docs')" id="tabBtn-api-docs" class="px-5 py-2.5 rounded-xl font-medium text-sm transition text-slate-400 hover:text-white hover:bg-slate-800">
+        <i class="fa-solid fa-book-sparkles mr-2"></i> API Documentation
+      </button>
+    </div>
+
+    <!-- TAB 1: MUSIC LIBRARY -->
+    <section id="tab-library" class="space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-bold">Uploaded & Synced Songs</h2>
+        <div class="relative w-72">
+          <input type="text" id="searchInput" oninput="debounceSearch()" placeholder="Search title or artist..." class="w-full bg-slate-800/80 border border-slate-700 rounded-xl px-4 py-2 pl-10 text-sm focus:outline-none focus:border-indigo-500 text-slate-200">
+          <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-3 text-slate-400 text-sm"></i>
+        </div>
+      </div>
+
+      <!-- Songs Table / Grid -->
+      <div class="glass rounded-2xl overflow-hidden border border-slate-800">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-sm text-slate-300">
+            <thead class="bg-slate-900/60 text-xs uppercase font-semibold text-slate-400 border-b border-slate-800">
+              <tr>
+                <th class="py-4 px-5">Song</th>
+                <th class="py-4 px-4">Artist</th>
+                <th class="py-4 px-4">Duration</th>
+                <th class="py-4 px-4">Source</th>
+                <th class="py-4 px-4">Player</th>
+                <th class="py-4 px-5 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="songsTableBody" class="divide-y divide-slate-800/60">
+              <tr>
+                <td colspan="6" class="py-8 text-center text-slate-500">Loading songs...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: ADD MUSIC -->
+    <section id="tab-add" class="hidden space-y-6">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+        
+        <!-- Form 1: YouTube Downloader -->
+        <div class="glass p-6 rounded-2xl space-y-5">
+          <div class="flex items-center space-x-3">
+            <div class="w-10 h-10 rounded-xl bg-red-500/10 text-red-400 flex items-center justify-center">
+              <i class="fa-brands fa-youtube text-lg"></i>
+            </div>
+            <div>
+              <h3 class="font-bold text-base">Download from YouTube</h3>
+              <p class="text-xs text-slate-400">Paste any YouTube video link to auto-extract & save</p>
+            </div>
+          </div>
+
+          <form onsubmit="handleYoutubeDownload(event)" class="space-y-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1.5 uppercase">YouTube Video URL</label>
+              <input type="url" id="ytUrlInput" required placeholder="https://www.youtube.com/watch?v=..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-red-500">
+            </div>
+            <button type="submit" id="ytSubmitBtn" class="w-full py-3 bg-red-600 hover:bg-red-500 rounded-xl font-semibold text-sm transition flex items-center justify-center space-x-2 shadow-lg">
+              <i class="fa-solid fa-cloud-arrow-down"></i>
+              <span>Download & Upload to Supabase</span>
+            </button>
+          </form>
+          <div id="ytProgress" class="hidden p-4 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-slate-300 flex items-center space-x-3">
+            <i class="fa-solid fa-spinner fa-spin text-indigo-400 text-base"></i>
+            <span>Downloading audio, extracting metadata & uploading to Supabase... Please wait 10-20 seconds.</span>
+          </div>
+        </div>
+
+        <!-- Form 2: Manual Upload -->
+        <div class="glass p-6 rounded-2xl space-y-5">
+          <div class="flex items-center space-x-3">
+            <div class="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-400 flex items-center justify-center">
+              <i class="fa-solid fa-file-audio text-lg"></i>
+            </div>
+            <div>
+              <h3 class="font-bold text-base">Manual File Upload</h3>
+              <p class="text-xs text-slate-400">Upload your own MP3 and Cover Art directly</p>
+            </div>
+          </div>
+
+          <form onsubmit="handleManualUpload(event)" class="space-y-3.5">
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1 uppercase">Song Title *</label>
+              <input type="text" id="manualTitle" required placeholder="e.g. Kesariya" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2 text-sm focus:outline-none focus:border-indigo-500">
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1 uppercase">Artist</label>
+                <input type="text" id="manualArtist" placeholder="Arijit Singh" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2 text-sm focus:outline-none focus:border-indigo-500">
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1 uppercase">Album</label>
+                <input type="text" id="manualAlbum" placeholder="Brahmastra" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2 text-sm focus:outline-none focus:border-indigo-500">
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1 uppercase">Audio File (MP3) *</label>
+              <input type="file" id="manualAudioFile" accept="audio/*" required class="w-full text-xs text-slate-400 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-slate-700 file:text-slate-200 hover:file:bg-slate-600">
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1 uppercase">Cover Image (Optional)</label>
+              <input type="file" id="manualCoverFile" accept="image/*" class="w-full text-xs text-slate-400 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-slate-700 file:text-slate-200 hover:file:bg-slate-600">
+            </div>
+            <button type="submit" id="manualSubmitBtn" class="w-full py-3 bg-indigo-600 hover:bg-indigo-500 rounded-xl font-semibold text-sm transition flex items-center justify-center space-x-2 shadow-lg">
+              <i class="fa-solid fa-upload"></i>
+              <span>Upload to Supabase</span>
+            </button>
+          </form>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- TAB 3: AUTO-SYNC CHANNELS -->
+    <section id="tab-tracker" class="hidden space-y-6">
+      <div class="glass p-6 rounded-2xl space-y-5">
+        <div>
+          <h3 class="font-bold text-base">Add YouTube Channel / Playlist to Auto-Track</h3>
+          <p class="text-xs text-slate-400">System periodically checks these channels for new videos and automatically downloads songs into your Supabase database.</p>
+        </div>
+
+        <form onsubmit="handleAddSource(event)" class="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1 uppercase">Channel / Playlist Name</label>
+            <input type="text" id="sourceName" required placeholder="e.g. T-Series / Speed Records" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2 text-sm focus:outline-none focus:border-indigo-500">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1 uppercase">Type</label>
+            <select id="sourceType" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2 text-sm focus:outline-none focus:border-indigo-500">
+              <option value="channel">YouTube Channel</option>
+              <option value="playlist">YouTube Playlist</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1 uppercase">Channel ID / Playlist ID</label>
+            <input type="text" id="sourceId" required placeholder="UC... or PL..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-2 text-sm focus:outline-none focus:border-indigo-500">
+          </div>
+          <div class="flex items-end">
+            <button type="submit" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 rounded-xl font-semibold text-sm transition flex items-center justify-center space-x-2">
+              <i class="fa-solid fa-plus"></i>
+              <span>Add to Auto-Sync</span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Tracked Sources List -->
+      <div class="glass rounded-2xl overflow-hidden border border-slate-800">
+        <table class="w-full text-left text-sm text-slate-300">
+          <thead class="bg-slate-900/60 text-xs uppercase font-semibold text-slate-400 border-b border-slate-800">
+            <tr>
+              <th class="py-4 px-5">Name</th>
+              <th class="py-4 px-4">Type</th>
+              <th class="py-4 px-4">Channel / Playlist ID</th>
+              <th class="py-4 px-4">Last Checked</th>
+              <th class="py-4 px-5 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody id="sourcesTableBody" class="divide-y divide-slate-800/60">
+            <tr>
+              <td colspan="5" class="py-6 text-center text-slate-500">Loading tracked sources...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 4: API DOCUMENTATION -->
+    <section id="tab-api-docs" class="hidden space-y-6">
+      <div class="glass p-6 rounded-2xl space-y-6">
+        <h3 class="text-xl font-bold">Public REST API Endpoints</h3>
+        <p class="text-sm text-slate-400">Aap apni mobile app (Flutter / React Native) ya frontend web player me ye endpoints direct use kar sakte hain:</p>
+
+        <div class="space-y-4">
+          <!-- Endpoint 1 -->
+          <div class="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2">
+            <div class="flex items-center space-x-3">
+              <span class="px-2.5 py-1 bg-green-500/20 text-green-400 rounded-md text-xs font-mono font-bold">GET</span>
+              <span class="font-mono text-sm text-slate-200">/api/songs</span>
+            </div>
+            <p class="text-xs text-slate-400">Sabhi songs ki list fetch karein (supports <code class="text-indigo-400">?page=1&limit=20</code>).</p>
+            <a href="/api/songs" target="_blank" class="inline-block text-xs text-indigo-400 hover:underline">Test /api/songs &rarr;</a>
+          </div>
+
+          <!-- Endpoint 2 -->
+          <div class="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2">
+            <div class="flex items-center space-x-3">
+              <span class="px-2.5 py-1 bg-green-500/20 text-green-400 rounded-md text-xs font-mono font-bold">GET</span>
+              <span class="font-mono text-sm text-slate-200">/api/songs/search?q=:query</span>
+            </div>
+            <p class="text-xs text-slate-400">Song title ya artist ke naam se instant search karein.</p>
+          </div>
+
+          <!-- Endpoint 3 -->
+          <div class="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2">
+            <div class="flex items-center space-x-3">
+              <span class="px-2.5 py-1 bg-green-500/20 text-green-400 rounded-md text-xs font-mono font-bold">GET</span>
+              <span class="font-mono text-sm text-slate-200">/api/stream/:song_id</span>
+            </div>
+            <p class="text-xs text-slate-400">Direct audio stream ya play karne ke liye (Supabase CDN URL par redirect karta hai).</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    let currentSongs = [];
+
+    // Switch Tabs
+    function switchTab(tab) {
+      ['library', 'add', 'tracker', 'api-docs'].forEach(t => {
+        document.getElementById(`tab-${t}`).classList.add('hidden');
+        document.getElementById(`tabBtn-${t}`).className = 'px-5 py-2.5 rounded-xl font-medium text-sm transition text-slate-400 hover:text-white hover:bg-slate-800';
+      });
+      document.getElementById(`tab-${tab}`).classList.remove('hidden');
+      document.getElementById(`tabBtn-${tab}`).className = 'px-5 py-2.5 rounded-xl font-medium text-sm transition bg-indigo-600 text-white shadow';
+
+      if (tab === 'library') loadSongs();
+      if (tab === 'tracker') loadSources();
+    }
+
+    // Show Toast
+    function showToast(msg, isSuccess = true) {
+      const toast = document.getElementById('toast');
+      const icon = document.getElementById('toastIcon');
+      const text = document.getElementById('toastMsg');
+      toast.classList.remove('hidden');
+      icon.innerHTML = isSuccess ? '<i class="fa-solid fa-circle-check text-green-400 text-lg"></i>' : '<i class="fa-solid fa-circle-exclamation text-red-400 text-lg"></i>';
+      text.innerText = msg;
+      setTimeout(() => toast.classList.add('hidden'), 4000);
+    }
+
+    // Format Seconds to MM:SS
+    function formatTime(sec) {
+      if (!sec) return '0:00';
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return `${m}:${s < 10 ? '0' : ''}${s}`;
+    }
+
+    // Load Songs
+    async function loadSongs() {
+      try {
+        const res = await fetch('/api/songs?limit=100');
+        const json = await res.json();
+        if (json.success) {
+          currentSongs = json.data;
+          renderSongs(currentSongs);
+          updateStats(json.total || currentSongs.length);
+        } else {
+          document.getElementById('songsTableBody').innerHTML = `<tr><td colspan="6" class="py-8 text-center text-red-400">Error: ${json.error} (Table setup baki ho sakti hai)</td></tr>`;
+        }
+      } catch (err) {
+        document.getElementById('songsTableBody').innerHTML = `<tr><td colspan="6" class="py-8 text-center text-red-400">Backend connection error: ${err.message}</td></tr>`;
+      }
+    }
+
+    function renderSongs(songs) {
+      const tbody = document.getElementById('songsTableBody');
+      if (!songs || songs.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="py-8 text-center text-slate-500">No songs found. Add songs via YouTube or Upload!</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = songs.map(s => `
+        <tr class="hover:bg-slate-800/40 transition">
+          <td class="py-3 px-5 flex items-center space-x-3">
+            <img src="${s.thumbnail_url || 'https://via.placeholder.com/80'}" class="w-11 h-11 rounded-lg object-cover bg-slate-800 border border-slate-700">
+            <div>
+              <p class="font-semibold text-slate-200 line-clamp-1">${s.title}</p>
+              <p class="text-xs text-slate-400">${s.album || 'Single'}</p>
+            </div>
+          </td>
+          <td class="py-3 px-4 text-slate-300 font-medium">${s.artist || 'Unknown'}</td>
+          <td class="py-3 px-4 font-mono text-xs text-slate-400">${formatTime(s.duration)}</td>
+          <td class="py-3 px-4">
+            ${s.source === 'youtube_auto' 
+              ? '<span class="px-2 py-0.5 rounded text-xs bg-red-500/10 text-red-400 border border-red-500/20 font-medium">Auto YT</span>' 
+              : '<span class="px-2 py-0.5 rounded text-xs bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 font-medium">Manual</span>'}
+          </td>
+          <td class="py-3 px-4">
+            <audio controls src="${s.audio_url}" class="h-8 w-44 rounded-md"></audio>
+          </td>
+          <td class="py-3 px-5 text-right">
+            <button onclick="deleteSong('${s.id}')" class="text-slate-400 hover:text-red-400 transition p-2">
+              <i class="fa-solid fa-trash-can"></i>
+            </button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function updateStats(total) {
+      document.getElementById('statTotalSongs').innerText = total;
+      const autoCount = currentSongs.filter(s => s.source === 'youtube_auto').length;
+      document.getElementById('statAutoSongs').innerText = autoCount;
+    }
+
+    // Delete Song
+    async function deleteSong(id) {
+      if (!confirm('Are you sure you want to delete this song?')) return;
+      try {
+        const res = await fetch(`/api/admin/songs/${id}`, { method: 'DELETE' });
+        const json = await res.json();
+        if (json.success) {
+          showToast('Song deleted successfully');
+          loadSongs();
+        } else {
+          showToast(json.error, false);
+        }
+      } catch (err) {
+        showToast(err.message, false);
+      }
+    }
+
+    // Handle YouTube Download
+    async function handleYoutubeDownload(e) {
+      e.preventDefault();
+      const url = document.getElementById('ytUrlInput').value.trim();
+      const btn = document.getElementById('ytSubmitBtn');
+      const progress = document.getElementById('ytProgress');
+
+      btn.disabled = true;
+      btn.classList.add('opacity-50');
+      progress.classList.remove('hidden');
+
+      try {
+        const res = await fetch('/api/admin/songs/youtube', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url })
+        });
+        const json = await res.json();
+        if (json.success) {
+          showToast('Song successfully downloaded and saved to Supabase!');
+          document.getElementById('ytUrlInput').value = '';
+          switchTab('library');
+        } else {
+          showToast(json.error || 'Download failed', false);
+        }
+      } catch (err) {
+        showToast(err.message, false);
+      } finally {
+        btn.disabled = false;
+        btn.classList.remove('opacity-50');
+        progress.classList.add('hidden');
+      }
+    }
+
+    // Handle Manual Upload
+    async function handleManualUpload(e) {
+      e.preventDefault();
+      const btn = document.getElementById('manualSubmitBtn');
+      btn.disabled = true;
+      btn.classList.add('opacity-50');
+
+      const formData = new FormData();
+      formData.append('title', document.getElementById('manualTitle').value);
+      formData.append('artist', document.getElementById('manualArtist').value);
+      formData.append('album', document.getElementById('manualAlbum').value);
+      formData.append('audio', document.getElementById('manualAudioFile').files[0]);
+      if (document.getElementById('manualCoverFile').files[0]) {
+        formData.append('cover', document.getElementById('manualCoverFile').files[0]);
+      }
+
+      try {
+        const res = await fetch('/api/admin/songs/upload', {
+          method: 'POST',
+          body: formData
+        });
+        const json = await res.json();
+        if (json.success) {
+          showToast('Song uploaded successfully!');
+          e.target.reset();
+          switchTab('library');
+        } else {
+          showToast(json.error, false);
+        }
+      } catch (err) {
+        showToast(err.message, false);
+      } finally {
+        btn.disabled = false;
+        btn.classList.remove('opacity-50');
+      }
+    }
+
+    // Load Tracked Sources
+    async function loadSources() {
+      try {
+        const res = await fetch('/api/admin/sources');
+        const json = await res.json();
+        const tbody = document.getElementById('sourcesTableBody');
+        if (json.success && json.data) {
+          document.getElementById('statSources').innerText = json.data.length;
+          if (json.data.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-slate-500">No YouTube sources added yet. Add one above!</td></tr>`;
+            return;
+          }
+          tbody.innerHTML = json.data.map(s => `
+            <tr class="hover:bg-slate-800/40">
+              <td class="py-3 px-5 font-semibold text-slate-200">${s.name}</td>
+              <td class="py-3 px-4 capitalize text-slate-400">${s.source_type}</td>
+              <td class="py-3 px-4 font-mono text-xs text-indigo-400">${s.source_id}</td>
+              <td class="py-3 px-4 text-xs text-slate-500">${s.last_checked_at ? new Date(s.last_checked_at).toLocaleString() : 'Not yet'}</td>
+              <td class="py-3 px-5 text-right">
+                <button onclick="deleteSource('${s.id}')" class="text-slate-400 hover:text-red-400">
+                  <i class="fa-solid fa-trash-can"></i>
+                </button>
+              </td>
+            </tr>
+          `).join('');
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    // Add Tracked Source
+    async function handleAddSource(e) {
+      e.preventDefault();
+      const body = {
+        name: document.getElementById('sourceName').value,
+        source_type: document.getElementById('sourceType').value,
+        source_id: document.getElementById('sourceId').value
+      };
+      try {
+        const res = await fetch('/api/admin/sources', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        const json = await res.json();
+        if (json.success) {
+          showToast('Source added for automatic tracking!');
+          e.target.reset();
+          loadSources();
+        } else {
+          showToast(json.error, false);
+        }
+      } catch (err) {
+        showToast(err.message, false);
+      }
+    }
+
+    // Delete Source
+    async function deleteSource(id) {
+      if (!confirm('Remove this source from auto-tracking?')) return;
+      try {
+        const res = await fetch(`/api/admin/sources/${id}`, { method: 'DELETE' });
+        const json = await res.json();
+        if (json.success) {
+          showToast('Source removed');
+          loadSources();
+        }
+      } catch (err) {
+        showToast(err.message, false);
+      }
+    }
+
+    // Trigger Instant Sync
+    async function triggerSync() {
+      const btn = document.getElementById('syncBtn');
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>Syncing...</span>';
+      try {
+        const res = await fetch('/api/admin/sync', { method: 'POST' });
+        const json = await res.json();
+        if (json.success) {
+          showToast('Sync initiated! Checking channels in background...');
+        }
+      } catch (err) {
+        showToast(err.message, false);
+      } finally {
+        setTimeout(() => {
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-rotate"></i><span>Sync YouTube Now</span>';
+          loadSongs();
+        }, 5000);
+      }
+    }
+
+    // Search Debounce
+    let timer;
+    function debounceSearch() {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const q = document.getElementById('searchInput').value.trim().toLowerCase();
+        if (!q) {
+          renderSongs(currentSongs);
+          return;
+        }
+        const filtered = currentSongs.filter(s => 
+          (s.title && s.title.toLowerCase().includes(q)) || 
+          (s.artist && s.artist.toLowerCase().includes(q))
+        );
+        renderSongs(filtered);
+      }, 300);
+    }
+
+    // Initial Load
+    loadSongs();
+    loadSources();
+  </script>
+</body>
+</html>
