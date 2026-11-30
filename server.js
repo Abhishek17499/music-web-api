@@ -107,20 +107,61 @@ app.get('/api/songs/:id', async (req, res) => {
   }
 });
 
-// 4. GET /api/stream/:id - Stream audio or redirect to storage URL (Cloudflare CDN / Supabase)
+// Live direct YouTube audio stream cache (0 MB storage mode)
+const liveStreamCache = {};
+
+function getLiveAudioStreamUrl(youtubeId) {
+  return new Promise((resolve) => {
+    const cached = liveStreamCache[youtubeId];
+    if (cached && cached.expiresAt > Date.now()) {
+      return resolve(cached.url);
+    }
+
+    const cmd = `${YT_BIN} -g -f bestaudio "https://www.youtube.com/watch?v=${youtubeId}"`;
+    exec(cmd, { timeout: 15000 }, (err, stdout) => {
+      if (!err && stdout && stdout.trim().startsWith('http')) {
+        const streamUrl = stdout.trim().split('\n')[0].trim();
+        // Cache for 4 hours
+        liveStreamCache[youtubeId] = {
+          url: streamUrl,
+          expiresAt: Date.now() + 4 * 60 * 60 * 1000
+        };
+        console.log(`[Stream] Generated live ad-free audio stream for ${youtubeId}`);
+        return resolve(streamUrl);
+      }
+      console.warn(`[Stream] Could not get live stream for ${youtubeId}:`, err ? err.message : 'no url');
+      resolve(null);
+    });
+  });
+}
+
+// 4. GET /api/stream/:id - Stream audio (from Supabase/Cloudflare OR live YouTube direct stream)
 app.get('/api/stream/:id', async (req, res) => {
   try {
     const { data, error } = await supabase
       .from('songs')
-      .select('audio_url')
+      .select('audio_url, youtube_id')
       .eq('id', req.params.id)
       .single();
 
-    if (error || !data || !data.audio_url) {
-      return res.status(404).json({ success: false, error: 'Audio not found' });
+    if (error || !data) {
+      return res.status(404).json({ success: false, error: 'Song not found' });
     }
 
-    res.redirect(data.audio_url);
+    // 1. If stored in Supabase/Cloudflare storage, redirect directly
+    if (data.audio_url && (data.audio_url.startsWith('http://') || data.audio_url.startsWith('https://')) && !data.audio_url.includes('/api/stream')) {
+      return res.redirect(data.audio_url);
+    }
+
+    // 2. Direct 0 MB YouTube live audio stream
+    if (data.youtube_id) {
+      const liveUrl = await getLiveAudioStreamUrl(data.youtube_id);
+      if (liveUrl) {
+        return res.redirect(liveUrl);
+      }
+    }
+
+    res.status(404).json({ success: false, error: 'Audio stream unavailable' });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
