@@ -11,6 +11,9 @@ const { syncAllSources, startSyncScheduler } = require('./services/syncWorker');
 const { uploadFile, deleteFile, b2Client, isB2Configured, isR2Configured, getActiveStorageProvider } = require('./services/storage');
 const { GetObjectCommand } = require('@aws-sdk/client-s3');
 
+const YT_BIN = process.platform === 'win32' ? 'python -m yt_dlp' : 'yt-dlp';
+const YT_EXTRA_ARGS = '--js-runtimes node --extractor-args "youtube:player_client=android,web"';
+
 const app = express();
 const PORT = process.env.PORT || 5000;
 
@@ -172,7 +175,7 @@ app.get('/api/youtube/search', async (req, res) => {
     }
 
     const limit = Math.min(parseInt(req.query.limit) || 6, 15);
-    const cmd = `${YT_BIN} "ytsearch${limit}:${query.replace(/"/g, '')}" --flat-playlist --dump-single-json`;
+    const cmd = `${YT_BIN} ${YT_EXTRA_ARGS} "ytsearch${limit}:${query.replace(/"/g, '')}" --flat-playlist --dump-single-json`;
 
     exec(cmd, { maxBuffer: 1024 * 1024 * 10 }, (err, stdout) => {
       if (err) {
@@ -249,7 +252,7 @@ function getLiveAudioStreamUrl(youtubeId) {
       return resolve(cached.url);
     }
 
-    const cmd = `${YT_BIN} -g -f bestaudio "https://www.youtube.com/watch?v=${youtubeId}"`;
+    const cmd = `${YT_BIN} ${YT_EXTRA_ARGS} -g -f bestaudio "https://www.youtube.com/watch?v=${youtubeId}"`;
     exec(cmd, { timeout: 15000 }, (err, stdout) => {
       if (!err && stdout && stdout.trim().startsWith('http')) {
         const streamUrl = stdout.trim().split('\n')[0].trim();
@@ -413,7 +416,6 @@ app.delete('/api/admin/songs/:id', async (req, res) => {
 // In-memory cache for playlist video counts
 const sourceInfoCache = {};
 const { exec } = require('child_process');
-const YT_BIN = process.platform === 'win32' ? 'python -m yt_dlp' : 'yt-dlp';
 
 function fetchSourceMetaInBackground(sourceType, sourceId) {
   if (sourceType !== 'playlist') return;
@@ -421,7 +423,7 @@ function fetchSourceMetaInBackground(sourceType, sourceId) {
     return; // Cached for 30 minutes
   }
 
-  const cmd = `${YT_BIN} --flat-playlist --dump-single-json --playlist-items 0 "https://www.youtube.com/playlist?list=${sourceId}"`;
+  const cmd = `${YT_BIN} ${YT_EXTRA_ARGS} --flat-playlist --dump-single-json --playlist-items 0 "https://www.youtube.com/playlist?list=${sourceId}"`;
   exec(cmd, { maxBuffer: 1024 * 1024 * 10 }, (err, stdout) => {
     if (err) {
       console.warn(`[Meta] Error fetching info for ${sourceId}:`, err.message);

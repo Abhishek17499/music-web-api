@@ -5,13 +5,14 @@ const { processYoutubeSong } = require('./downloader');
 
 const parser = new xml2js.Parser();
 const YT_BIN = process.platform === 'win32' ? 'python -m yt_dlp' : 'yt-dlp';
+const YT_EXTRA_ARGS = '--js-runtimes node --extractor-args "youtube:player_client=android,web"';
 
 /**
  * Fetch ALL videos from a YouTube Playlist using yt-dlp
  */
 function fetchPlaylistAllVideos(playlistId) {
   return new Promise((resolve) => {
-    const cmd = `${YT_BIN} --flat-playlist --dump-single-json "https://www.youtube.com/playlist?list=${playlistId}"`;
+    const cmd = `${YT_BIN} ${YT_EXTRA_ARGS} --flat-playlist --dump-single-json "https://www.youtube.com/playlist?list=${playlistId}"`;
     console.log(`[SyncWorker] Scanning ALL items in playlist ${playlistId}...`);
     exec(cmd, { maxBuffer: 1024 * 1024 * 20 }, (err, stdout) => {
       if (err || !stdout) {
