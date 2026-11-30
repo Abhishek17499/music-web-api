@@ -25,6 +25,11 @@
       </div>
     </div>
     <div class="flex items-center space-x-3">
+      <button onclick="document.getElementById('cookieFileInput').click()" class="flex items-center space-x-2 px-3.5 py-2 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 rounded-lg text-sm font-medium transition" title="Upload Netscape cookies.txt directly">
+        <i class="fa-solid fa-cookie-bite"></i>
+        <span>Upload Cookies</span>
+      </button>
+      <input type="file" id="cookieFileInput" accept=".txt" class="hidden" onchange="uploadCookieFile(this)">
       <button onclick="triggerSync()" id="syncBtn" class="flex items-center space-x-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-sm font-medium transition shadow-md">
         <i class="fa-solid fa-rotate"></i>
         <span>Sync YouTube Now</span>
@@ -478,6 +483,32 @@
           btn.disabled = false;
           if (btn.innerHTML.includes('Playing!')) btn.innerHTML = origText;
         }, 5000);
+      }
+    }
+
+    // Upload YouTube cookies.txt file directly
+    async function uploadCookieFile(input) {
+      if (!input.files || !input.files[0]) return;
+      const file = input.files[0];
+      const formData = new FormData();
+      formData.append('cookieFile', file);
+
+      showToast('Uploading ' + file.name + ' to server...');
+      try {
+        const res = await fetch('/api/admin/cookies', {
+          method: 'POST',
+          body: formData
+        });
+        const json = await res.json();
+        if (json.success) {
+          showToast('✅ Cookies uploaded successfully! (' + json.size + ' bytes)');
+        } else {
+          showToast(json.error || 'Cookie upload failed', false);
+        }
+      } catch (err) {
+        showToast('Upload error: ' + err.message, false);
+      } finally {
+        input.value = '';
       }
     }
 

@@ -149,9 +149,31 @@ async function deleteFile(fileKey, category = 'audio', provider = null) {
   }
 }
 
+/**
+ * Download text configuration file from cloud storage (e.g. config/cookies.txt)
+ */
+async function downloadConfigFile(fileName) {
+  try {
+    if (isB2Configured && b2Client) {
+      const res = await b2Client.send(new GetObjectCommand({
+        Bucket: process.env.B2_BUCKET_NAME,
+        Key: `config/${fileName}`
+      }));
+      return await res.Body.transformToString();
+    } else {
+      const { data, error } = await supabase.storage.from('music-audio').download(`config/${fileName}`);
+      if (error || !data) return null;
+      return await data.text();
+    }
+  } catch (err) {
+    return null;
+  }
+}
+
 module.exports = {
   uploadFile,
   deleteFile,
+  downloadConfigFile,
   b2Client,
   isB2Configured,
   isR2Configured,

@@ -2,7 +2,7 @@ const { exec } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { supabase } = require('./supabase');
-const { uploadFile } = require('./storage');
+const { uploadFile, downloadConfigFile } = require('./storage');
 
 const YT_BIN = process.platform === 'win32' ? 'python -m yt_dlp' : 'yt-dlp';
 
@@ -11,20 +11,48 @@ if (!fs.existsSync(TEMP_DIR)) {
   fs.mkdirSync(TEMP_DIR, { recursive: true });
 }
 
-// Write cookies to temp file if configured in environment variables
+// Write cookies to temp file if configured in environment variables or cloud storage
 const COOKIES_PATH = path.join(TEMP_DIR, 'cookies.txt');
-if (process.env.YOUTUBE_COOKIES) {
-  try {
-    let cleanCookies = process.env.YOUTUBE_COOKIES;
-    if (cleanCookies.includes('\\n')) {
-      cleanCookies = cleanCookies.replace(/\\n/g, '\n').replace(/\\r/g, '\r');
+
+async function initCookies() {
+  if (process.env.YOUTUBE_COOKIES_BASE64) {
+    try {
+      const decoded = Buffer.from(process.env.YOUTUBE_COOKIES_BASE64.trim(), 'base64').toString('utf8');
+      fs.writeFileSync(COOKIES_PATH, decoded, 'utf8');
+      console.log('[Downloader] Successfully loaded Base64 YouTube cookies! Size:', decoded.length);
+      return;
+    } catch (e) {
+      console.warn('[Downloader] Warning decoding YOUTUBE_COOKIES_BASE64:', e.message);
     }
-    fs.writeFileSync(COOKIES_PATH, cleanCookies, 'utf8');
-    console.log('[Downloader] Successfully initialized YouTube cookies from environment variable! Size:', cleanCookies.length);
-  } catch (e) {
-    console.warn('[Downloader] Warning writing cookies.txt:', e.message);
+  }
+
+  if (process.env.YOUTUBE_COOKIES) {
+    try {
+      let cleanCookies = process.env.YOUTUBE_COOKIES;
+      if (cleanCookies.includes('\\n')) {
+        cleanCookies = cleanCookies.replace(/\\n/g, '\n').replace(/\\r/g, '\r');
+      }
+      fs.writeFileSync(COOKIES_PATH, cleanCookies, 'utf8');
+      console.log('[Downloader] Initialized cookies from env, size:', cleanCookies.length);
+      return;
+    } catch (e) {
+      console.warn('[Downloader] Warning writing cookies.txt:', e.message);
+    }
+  }
+
+  // Restore from persistent Cloud Storage if available
+  if (!fs.existsSync(COOKIES_PATH) && downloadConfigFile) {
+    try {
+      const stored = await downloadConfigFile('cookies.txt');
+      if (stored && stored.length > 50) {
+        fs.writeFileSync(COOKIES_PATH, stored, 'utf8');
+        console.log('[Downloader] Successfully restored cookies from cloud storage! Size:', stored.length);
+      }
+    } catch (e) {}
   }
 }
+
+initCookies();
 
 function getYtExtraArgs() {
   let args = '--js-runtimes node --remote-components ejs:github';

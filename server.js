@@ -435,6 +435,36 @@ app.delete('/api/admin/songs/:id', async (req, res) => {
   }
 });
 
+// 7.1 POST /api/admin/cookies - Upload cookies.txt directly from browser without editing Render env!
+app.post('/api/admin/cookies', upload.single('cookieFile'), async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ success: false, error: 'No cookie file uploaded' });
+    }
+
+    const cookiesContent = fs.readFileSync(req.file.path, 'utf8');
+    const targetPath = path.join(__dirname, 'temp', 'cookies.txt');
+    fs.writeFileSync(targetPath, cookiesContent, 'utf8');
+    fs.unlinkSync(req.file.path);
+
+    // Also persist to Storage (Backblaze B2 / Supabase)
+    try {
+      await uploadFile('cookies.txt', Buffer.from(cookiesContent), 'text/plain', 'config');
+    } catch (storageErr) {
+      console.warn('[Cookies] Warning persisting cookies to cloud storage:', storageErr.message);
+    }
+
+    console.log(`[Cookies] Successfully uploaded new cookies.txt (Size: ${cookiesContent.length} bytes)`);
+    res.json({
+      success: true,
+      message: 'cookies.txt uploaded successfully!',
+      size: cookiesContent.length
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // In-memory cache for playlist video counts
 const sourceInfoCache = {};
 const { exec } = require('child_process');
