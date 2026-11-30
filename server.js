@@ -266,6 +266,12 @@ app.get('/api/admin/sources', async (req, res) => {
 
     if (error) throw error;
 
+    // Get total count of auto-downloaded songs
+    const { count: downloadedCount } = await supabase
+      .from('songs')
+      .select('*', { count: 'exact', head: true })
+      .eq('source', 'youtube_auto');
+
     const sourcesWithMeta = data.map((s) => {
       // Trigger background update if not cached
       fetchSourceMetaInBackground(s.source_type, s.source_id);
@@ -274,6 +280,7 @@ app.get('/api/admin/sources', async (req, res) => {
       return {
         ...s,
         total_videos: cached ? cached.count : null,
+        downloaded_count: downloadedCount || 0,
         playlist_title: cached ? cached.title : null
       };
     });
