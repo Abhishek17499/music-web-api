@@ -5,11 +5,29 @@ const { supabase } = require('./supabase');
 const { uploadFile } = require('./storage');
 
 const YT_BIN = process.platform === 'win32' ? 'python -m yt_dlp' : 'yt-dlp';
-const YT_EXTRA_ARGS = '--js-runtimes node --extractor-args "youtube:player_client=android,web"';
 
 const TEMP_DIR = path.join(__dirname, '..', 'temp');
 if (!fs.existsSync(TEMP_DIR)) {
   fs.mkdirSync(TEMP_DIR, { recursive: true });
+}
+
+// Write cookies to temp file if configured in environment variables
+const COOKIES_PATH = path.join(TEMP_DIR, 'cookies.txt');
+if (process.env.YOUTUBE_COOKIES) {
+  try {
+    fs.writeFileSync(COOKIES_PATH, process.env.YOUTUBE_COOKIES, 'utf8');
+    console.log('[Downloader] Successfully initialized YouTube cookies from environment variable!');
+  } catch (e) {
+    console.warn('[Downloader] Warning writing cookies.txt:', e.message);
+  }
+}
+
+function getYtExtraArgs() {
+  let args = '--js-runtimes node --extractor-args "youtube:player_client=android_vr,android,web_embedded,web"';
+  if (fs.existsSync(COOKIES_PATH)) {
+    args += ` --cookies "${COOKIES_PATH}"`;
+  }
+  return args;
 }
 
 function runCommand(cmd) {
@@ -47,7 +65,7 @@ async function processSingleVideo(videoId, title, artist, duration, rawThumbnail
 
   // 1. Download Optimized MP3 (128kbps - only ~2.5 MB per song!)
   const audioFilePath = path.join(TEMP_DIR, `${videoId}.mp3`);
-  const downloadAudioCmd = `${YT_BIN} ${YT_EXTRA_ARGS} -x --audio-format mp3 --audio-quality 5 -o "${path.join(TEMP_DIR, `${videoId}.%(ext)s`)}" --no-playlist "https://www.youtube.com/watch?v=${videoId}"`;
+  const downloadAudioCmd = `${YT_BIN} ${getYtExtraArgs()} -x --audio-format mp3 --audio-quality 5 -o "${path.join(TEMP_DIR, `${videoId}.%(ext)s`)}" --no-playlist "https://www.youtube.com/watch?v=${videoId}"`;
   console.log(`[Downloader] Downloading optimized audio for ${videoId}...`);
   await runCommand(downloadAudioCmd);
 
@@ -117,15 +135,34 @@ async function processSingleVideo(videoId, title, artist, duration, rawThumbnail
 /**
  * Download YouTube song OR playlist, upload to Storage, save to DB
  */
-async function processYoutubeSong(youtubeUrl, source = 'manual') {
+async function processYoutubeSong(youtubeUrl, source = 'manual', meta = null) {
   console.log(`[Downloader] Starting process for: ${youtubeUrl}`);
+
+  // If metadata is already provided (e.g. from On-Demand search), skip downloading webpage JSON!
+  if (meta && meta.title) {
+    let videoId = meta.videoId;
+    if (!videoId && youtubeUrl.includes('v=')) {
+      videoId = youtubeUrl.split('v=')[1].split('&')[0];
+    }
+    if (videoId) {
+      console.log(`[Downloader] Using provided metadata for ${videoId} ("${meta.title}"), bypassing webpage scrape!`);
+      return await processSingleVideo(
+        videoId,
+        meta.title,
+        meta.artist || 'Unknown Artist',
+        Math.round(meta.duration || 0),
+        meta.thumbnail,
+        source
+      );
+    }
+  }
   
   // Check if it's a playlist URL
   const isPlaylist = youtubeUrl.includes('/playlist') || (youtubeUrl.includes('list=') && !youtubeUrl.includes('watch?v='));
 
   if (isPlaylist) {
     console.log(`[Downloader] Detected Playlist! Extracting playlist items...`);
-    const cmd = `${YT_BIN} ${YT_EXTRA_ARGS} --flat-playlist --dump-single-json "${youtubeUrl}"`;
+    const cmd = `${YT_BIN} ${getYtExtraArgs()} --flat-playlist --dump-single-json "${youtubeUrl}"`;
     const output = await runCommand(cmd);
     const playlistData = JSON.parse(output);
 
@@ -160,8 +197,8 @@ async function processYoutubeSong(youtubeUrl, source = 'manual') {
     };
   }
 
-  // Single video download
-  const infoJsonCmd = `${YT_BIN} ${YT_EXTRA_ARGS} --dump-json --no-playlist "${youtubeUrl}"`;
+  // Single video download with fallback
+  const infoJsonCmd = `${YT_BIN} ${getYtExtraArgs()} --dump-json --no-playlist "${youtubeUrl}"`;
   const infoOutput = await runCommand(infoJsonCmd);
   const info = JSON.parse(infoOutput);
 

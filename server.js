@@ -212,7 +212,7 @@ app.get('/api/youtube/search', async (req, res) => {
 // POST /api/youtube/play - On-Demand Play (Auto-caches song into DB & returns ad-free stream)
 app.post('/api/youtube/play', async (req, res) => {
   try {
-    const { videoId } = req.body;
+    const { videoId, title, artist, duration, thumbnail } = req.body;
     if (!videoId) {
       return res.status(400).json({ success: false, error: 'videoId is required' });
     }
@@ -228,9 +228,15 @@ app.post('/api/youtube/play', async (req, res) => {
       return res.json({ success: true, is_cached: true, song: existing });
     }
 
-    // 2. If not, auto-process into Supabase
+    // 2. If not, auto-process into Storage
     const youtubeUrl = `https://www.youtube.com/watch?v=${videoId}`;
-    const dlResult = await processYoutubeSong(youtubeUrl, 'on_demand_search');
+    const dlResult = await processYoutubeSong(youtubeUrl, 'on_demand_search', {
+      videoId,
+      title,
+      artist,
+      duration,
+      thumbnail
+    });
 
     if (dlResult.song) {
       return res.json({ success: true, is_cached: false, song: dlResult.song });

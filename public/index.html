@@ -368,6 +368,8 @@
       if (tab === 'tracker') loadSources();
     }
 
+    let lastSearchResults = {};
+
     // Handle Live YouTube Search
     async function handleLiveSearch(e) {
       e.preventDefault();
@@ -384,6 +386,8 @@
         const json = await res.json();
 
         if (json.success && json.results && json.results.length > 0) {
+          lastSearchResults = {};
+          json.results.forEach(item => { lastSearchResults[item.id] = item; });
           container.innerHTML = json.results.map(item => `
             <div class="glass p-4 rounded-2xl flex flex-col justify-between space-y-3 hover:border-slate-700 transition">
               <div class="flex space-x-3">
@@ -424,10 +428,17 @@
       btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-xs"></i><span>Loading...</span>';
 
       try {
+        const meta = lastSearchResults[videoId] || {};
         const res = await fetch('/api/youtube/play', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ videoId })
+          body: JSON.stringify({
+            videoId,
+            title: meta.title,
+            artist: meta.artist,
+            duration: meta.duration,
+            thumbnail: meta.thumbnail
+          })
         });
         const json = await res.json();
 
