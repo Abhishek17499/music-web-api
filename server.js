@@ -39,6 +39,21 @@ if (!fs.existsSync(uploadDir)) {
    PUBLIC MUSIC API ENDPOINTS (For Mobile App / Web Player)
    ========================================================================== */
 
+// Debug Status Endpoint
+app.get('/api/debug-status', (req, res) => {
+  const cookiesPath = path.join(__dirname, 'temp', 'cookies.txt');
+  const cookiesEnv = process.env.YOUTUBE_COOKIES || '';
+  res.json({
+    success: true,
+    has_cookies_env: Boolean(cookiesEnv),
+    cookies_env_length: cookiesEnv.length,
+    cookies_file_exists: fs.existsSync(cookiesPath),
+    cookies_file_size: fs.existsSync(cookiesPath) ? fs.statSync(cookiesPath).size : 0,
+    storage_provider: getActiveStorageProvider(),
+    b2_configured: isB2Configured
+  });
+});
+
 // 1. GET /api/songs - List all songs (with pagination & sorting)
 app.get('/api/songs', async (req, res) => {
   try {

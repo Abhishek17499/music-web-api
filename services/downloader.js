@@ -15,8 +15,12 @@ if (!fs.existsSync(TEMP_DIR)) {
 const COOKIES_PATH = path.join(TEMP_DIR, 'cookies.txt');
 if (process.env.YOUTUBE_COOKIES) {
   try {
-    fs.writeFileSync(COOKIES_PATH, process.env.YOUTUBE_COOKIES, 'utf8');
-    console.log('[Downloader] Successfully initialized YouTube cookies from environment variable!');
+    let cleanCookies = process.env.YOUTUBE_COOKIES;
+    if (cleanCookies.includes('\\n')) {
+      cleanCookies = cleanCookies.replace(/\\n/g, '\n').replace(/\\r/g, '\r');
+    }
+    fs.writeFileSync(COOKIES_PATH, cleanCookies, 'utf8');
+    console.log('[Downloader] Successfully initialized YouTube cookies from environment variable! Size:', cleanCookies.length);
   } catch (e) {
     console.warn('[Downloader] Warning writing cookies.txt:', e.message);
   }
@@ -26,9 +30,8 @@ function getYtExtraArgs() {
   let args = '--js-runtimes node --remote-components ejs:github';
   if (fs.existsSync(COOKIES_PATH)) {
     args += ` --cookies "${COOKIES_PATH}"`;
-  } else {
-    args += ' --extractor-args "youtube:player_client=android_vr,web_embedded,web"';
   }
+  args += ' --extractor-args "youtube:player_client=tv_samsung,visionos,web_embedded,web"';
   return args;
 }
 
