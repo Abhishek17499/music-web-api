@@ -1,13 +1,53 @@
 const xml2js = require('xml2js');
+const { exec } = require('child_process');
 const { supabase } = require('./supabase');
 const { processYoutubeSong } = require('./downloader');
 
 const parser = new xml2js.Parser();
+const YT_BIN = process.platform === 'win32' ? 'python -m yt_dlp' : 'yt-dlp';
 
 /**
- * Fetch latest video IDs from YouTube Channel / Playlist RSS feed
+ * Fetch ALL videos from a YouTube Playlist using yt-dlp
+ */
+function fetchPlaylistAllVideos(playlistId) {
+  return new Promise((resolve) => {
+    const cmd = `${YT_BIN} --flat-playlist --dump-single-json "https://www.youtube.com/playlist?list=${playlistId}"`;
+    console.log(`[SyncWorker] Scanning ALL items in playlist ${playlistId}...`);
+    exec(cmd, { maxBuffer: 1024 * 1024 * 20 }, (err, stdout) => {
+      if (err || !stdout) {
+        console.warn(`[SyncWorker] yt-dlp playlist scan failed, falling back to RSS:`, err ? err.message : 'empty');
+        return resolve(null);
+      }
+      try {
+        const data = JSON.parse(stdout);
+        const entries = (data.entries || []).map(entry => ({
+          videoId: entry.id,
+          title: entry.title || 'Untitled',
+          published: entry.upload_date || ''
+        })).filter(v => v.videoId);
+        console.log(`[SyncWorker] Successfully extracted ${entries.length} videos from playlist!`);
+        resolve(entries);
+      } catch (parseErr) {
+        console.warn('[SyncWorker] Error parsing playlist json:', parseErr.message);
+        resolve(null);
+      }
+    });
+  });
+}
+
+/**
+ * Fetch latest video IDs from YouTube Channel / Playlist
  */
 async function fetchLatestVideosFromSource(source) {
+  // If source is a playlist, use yt-dlp to get ALL videos (bypassing the 15-item RSS limit)
+  if (source.source_type === 'playlist') {
+    const allPlaylistVideos = await fetchPlaylistAllVideos(source.source_id);
+    if (allPlaylistVideos && allPlaylistVideos.length > 0) {
+      return allPlaylistVideos;
+    }
+  }
+
+  // Fallback to RSS Feed (standard for channels, or if yt-dlp failed)
   let feedUrl = '';
   if (source.source_type === 'channel') {
     feedUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${source.source_id}`;
