@@ -368,11 +368,9 @@
           <td class="py-3 px-4 text-slate-300 font-medium">${s.artist || 'Unknown'}</td>
           <td class="py-3 px-4 font-mono text-xs text-slate-400">${formatTime(s.duration)}</td>
           <td class="py-3 px-4">
-            ${s.audio_url && s.audio_url.includes('/api/stream')
-              ? '<span class="px-2 py-0.5 rounded text-xs bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-medium">⚡ 0MB Stream</span>'
-              : (s.source === 'youtube_auto' 
-                ? '<span class="px-2 py-0.5 rounded text-xs bg-red-500/10 text-red-400 border border-red-500/20 font-medium">Auto YT</span>' 
-                : '<span class="px-2 py-0.5 rounded text-xs bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 font-medium">Manual</span>')}
+            ${s.source === 'youtube_auto' 
+              ? '<span class="px-2 py-0.5 rounded text-xs bg-red-500/10 text-red-400 border border-red-500/20 font-medium">Auto YT</span>' 
+              : '<span class="px-2 py-0.5 rounded text-xs bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 font-medium">Manual</span>'}
           </td>
           <td class="py-3 px-4">
             <audio controls src="${s.audio_url}" class="h-8 w-44 rounded-md"></audio>

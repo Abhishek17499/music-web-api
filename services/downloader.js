@@ -38,48 +38,16 @@ async function processSingleVideo(videoId, title, artist, duration, rawThumbnail
     return { status: 'already_exists', id: existing.id, title };
   }
 
-  // Check storage mode: STREAM mode (0 MB Storage) vs DOWNLOAD mode
-  const isStreamMode = process.env.STORAGE_MODE !== 'download';
-
-  if (isStreamMode) {
-    console.log(`[Downloader] Adding song in 0 MB Direct Stream Mode: "${title}"`);
-    const { data: newSong, error: dbError } = await supabase
-      .from('songs')
-      .insert([
-        {
-          title,
-          artist: artist || 'Unknown Artist',
-          album: 'YouTube Stream',
-          duration: duration || 0,
-          audio_url: `/api/stream/direct`,
-          thumbnail_url: rawThumbnailUrl || '',
-          youtube_id: videoId,
-          source: source,
-          status: 'published'
-        }
-      ])
-      .select()
-      .single();
-
-    if (dbError) {
-      throw new Error(`DB Insert failed: ${dbError.message}`);
-    }
-
-    // Set audio_url to this song's streaming endpoint
-    await supabase
-      .from('songs')
-      .update({ audio_url: `/api/stream/${newSong.id}` })
-      .eq('id', newSong.id);
-
-    newSong.audio_url = `/api/stream/${newSong.id}`;
-    console.log(`[Downloader] Successfully saved (0 MB used): ${title}`);
-    return { status: 'success', song: newSong };
+  // Skip long jukeboxes / full movies (more than 12 minutes) to prevent storage waste
+  if (duration > 720) {
+    console.log(`[Downloader] Skipping long mix/jukebox (>12 mins): "${title}" (${duration}s)`);
+    return { status: 'skipped', reason: 'Duration exceeds 12 minutes', title };
   }
 
-  // 1. Download MP3 (If STORAGE_MODE=download is explicitly set)
+  // 1. Download Optimized MP3 (128kbps - only ~2.5 MB per song!)
   const audioFilePath = path.join(TEMP_DIR, `${videoId}.mp3`);
-  const downloadAudioCmd = `${YT_BIN} -x --audio-format mp3 --audio-quality 0 -o "${path.join(TEMP_DIR, `${videoId}.%(ext)s`)}" --no-playlist "https://www.youtube.com/watch?v=${videoId}"`;
-  console.log(`[Downloader] Downloading audio for ${videoId}...`);
+  const downloadAudioCmd = `${YT_BIN} -x --audio-format mp3 --audio-quality 5 -o "${path.join(TEMP_DIR, `${videoId}.%(ext)s`)}" --no-playlist "https://www.youtube.com/watch?v=${videoId}"`;
+  console.log(`[Downloader] Downloading optimized audio for ${videoId}...`);
   await runCommand(downloadAudioCmd);
 
   // 2. Download Thumbnail
@@ -141,7 +109,7 @@ async function processSingleVideo(videoId, title, artist, duration, rawThumbnail
     if (fs.existsSync(coverFilePath)) fs.unlinkSync(coverFilePath);
   } catch (cleanErr) {}
 
-  console.log(`[Downloader] Successfully completed: ${title}`);
+  console.log(`[Downloader] Successfully completed & saved: ${title}`);
   return { status: 'success', song: newSong };
 }
 
