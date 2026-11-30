@@ -107,6 +107,86 @@ app.get('/api/songs/:id', async (req, res) => {
   }
 });
 
+/* ==========================================================================
+   ON-DEMAND YOUTUBE LIVE SEARCH & AD-FREE PLAYBACK
+   ========================================================================== */
+
+// GET /api/youtube/search?q=query - Search ANY song in the world on YouTube
+app.get('/api/youtube/search', async (req, res) => {
+  try {
+    const query = req.query.q;
+    if (!query) {
+      return res.status(400).json({ success: false, error: 'Query parameter "q" is required' });
+    }
+
+    const limit = Math.min(parseInt(req.query.limit) || 6, 15);
+    const cmd = `${YT_BIN} "ytsearch${limit}:${query.replace(/"/g, '')}" --flat-playlist --dump-single-json`;
+
+    exec(cmd, { maxBuffer: 1024 * 1024 * 10 }, (err, stdout) => {
+      if (err) {
+        return res.status(500).json({ success: false, error: err.message });
+      }
+
+      try {
+        const parsed = JSON.parse(stdout);
+        const results = (parsed.entries || []).map(entry => {
+          const thumb = entry.thumbnails && entry.thumbnails.length 
+            ? entry.thumbnails[entry.thumbnails.length - 1].url 
+            : `https://i.ytimg.com/vi/${entry.id}/hqdefault.jpg`;
+
+          return {
+            id: entry.id,
+            title: entry.title || 'Untitled',
+            artist: entry.uploader || entry.channel || 'Unknown Artist',
+            duration: Math.round(entry.duration || 0),
+            thumbnail: thumb,
+            url: `https://www.youtube.com/watch?v=${entry.id}`
+          };
+        }).filter(item => item.id);
+
+        res.json({ success: true, count: results.length, query, results });
+      } catch (parseErr) {
+        res.status(500).json({ success: false, error: 'Failed to parse search results' });
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/youtube/play - On-Demand Play (Auto-caches song into DB & returns ad-free stream)
+app.post('/api/youtube/play', async (req, res) => {
+  try {
+    const { videoId } = req.body;
+    if (!videoId) {
+      return res.status(400).json({ success: false, error: 'videoId is required' });
+    }
+
+    // 1. Check if already in DB
+    const { data: existing } = await supabase
+      .from('songs')
+      .select('*')
+      .eq('youtube_id', videoId)
+      .single();
+
+    if (existing) {
+      return res.json({ success: true, is_cached: true, song: existing });
+    }
+
+    // 2. If not, auto-process into Supabase
+    const youtubeUrl = `https://www.youtube.com/watch?v=${videoId}`;
+    const dlResult = await processYoutubeSong(youtubeUrl, 'on_demand_search');
+
+    if (dlResult.song) {
+      return res.json({ success: true, is_cached: false, song: dlResult.song });
+    }
+
+    res.status(500).json({ success: false, error: 'Could not process audio' });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // Live direct YouTube audio stream cache (0 MB storage mode)
 const liveStreamCache = {};
 

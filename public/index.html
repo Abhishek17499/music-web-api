@@ -76,17 +76,20 @@
     </div>
 
     <!-- Navigation Tabs -->
-    <div class="flex space-x-2 border-b border-slate-800 pb-3">
-      <button onclick="switchTab('library')" id="tabBtn-library" class="px-5 py-2.5 rounded-xl font-medium text-sm transition bg-indigo-600 text-white shadow">
+    <div class="flex space-x-2 border-b border-slate-800 pb-3 overflow-x-auto">
+      <button onclick="switchTab('library')" id="tabBtn-library" class="px-5 py-2.5 rounded-xl font-medium text-sm transition bg-indigo-600 text-white shadow whitespace-nowrap">
         <i class="fa-solid fa-list-music mr-2"></i> Music Library
       </button>
-      <button onclick="switchTab('add')" id="tabBtn-add" class="px-5 py-2.5 rounded-xl font-medium text-sm transition text-slate-400 hover:text-white hover:bg-slate-800">
+      <button onclick="switchTab('yt-search')" id="tabBtn-yt-search" class="px-5 py-2.5 rounded-xl font-medium text-sm transition text-slate-400 hover:text-white hover:bg-slate-800 whitespace-nowrap">
+        <i class="fa-solid fa-bolt mr-2 text-amber-400"></i> On-Demand Search
+      </button>
+      <button onclick="switchTab('add')" id="tabBtn-add" class="px-5 py-2.5 rounded-xl font-medium text-sm transition text-slate-400 hover:text-white hover:bg-slate-800 whitespace-nowrap">
         <i class="fa-solid fa-plus-circle mr-2"></i> Add Music
       </button>
-      <button onclick="switchTab('tracker')" id="tabBtn-tracker" class="px-5 py-2.5 rounded-xl font-medium text-sm transition text-slate-400 hover:text-white hover:bg-slate-800">
+      <button onclick="switchTab('tracker')" id="tabBtn-tracker" class="px-5 py-2.5 rounded-xl font-medium text-sm transition text-slate-400 hover:text-white hover:bg-slate-800 whitespace-nowrap">
         <i class="fa-brands fa-youtube mr-2"></i> Auto-Sync Channels
       </button>
-      <button onclick="switchTab('api-docs')" id="tabBtn-api-docs" class="px-5 py-2.5 rounded-xl font-medium text-sm transition text-slate-400 hover:text-white hover:bg-slate-800">
+      <button onclick="switchTab('api-docs')" id="tabBtn-api-docs" class="px-5 py-2.5 rounded-xl font-medium text-sm transition text-slate-400 hover:text-white hover:bg-slate-800 whitespace-nowrap">
         <i class="fa-solid fa-book-sparkles mr-2"></i> API Documentation
       </button>
     </div>
@@ -125,7 +128,36 @@
       </div>
     </section>
 
-    <!-- TAB 2: ADD MUSIC -->
+    <!-- TAB: ON-DEMAND LIVE YOUTUBE SEARCH -->
+    <section id="tab-yt-search" class="hidden space-y-6">
+      <div class="glass p-6 rounded-2xl space-y-4">
+        <div class="flex items-center space-x-3">
+          <div class="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center">
+            <i class="fa-solid fa-bolt text-lg"></i>
+          </div>
+          <div>
+            <h3 class="font-bold text-base">On-Demand Live YouTube Search</h3>
+            <p class="text-xs text-slate-400">Search ANY song in the world — play immediately with ZERO ads!</p>
+          </div>
+        </div>
+
+        <form onsubmit="handleLiveSearch(event)" class="flex gap-3">
+          <div class="relative flex-1">
+            <input type="text" id="liveSearchInput" required placeholder="Type any song or artist name (e.g. Kesariya, Believer, Diljit Dosanjh, Arijit Singh)..." class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 pl-11 text-sm focus:outline-none focus:border-amber-500 text-slate-200">
+            <i class="fa-solid fa-magnifying-glass absolute left-4 top-3.5 text-slate-400"></i>
+          </div>
+          <button type="submit" id="liveSearchBtn" class="px-6 py-3 bg-amber-500 hover:bg-amber-400 text-slate-900 rounded-xl font-bold text-sm transition flex items-center space-x-2 shadow-lg">
+            <i class="fa-solid fa-bolt"></i>
+            <span>Search World</span>
+          </button>
+        </form>
+      </div>
+
+      <!-- Live Search Results Grid -->
+      <div id="liveSearchResults" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <!-- Results will be injected here -->
+      </div>
+    </section>
     <section id="tab-add" class="hidden space-y-6">
       <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
         
@@ -291,6 +323,25 @@
             </div>
             <p class="text-xs text-slate-400">Direct audio stream ya play karne ke liye (Supabase CDN URL par redirect karta hai).</p>
           </div>
+
+          <!-- Endpoint 4 (NEW: On-Demand Live Search) -->
+          <div class="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2">
+            <div class="flex items-center space-x-3">
+              <span class="px-2.5 py-1 bg-amber-500/20 text-amber-400 rounded-md text-xs font-mono font-bold">GET</span>
+              <span class="font-mono text-sm text-slate-200">/api/youtube/search?q=:query</span>
+            </div>
+            <p class="text-xs text-slate-400">Search ANY song in the entire world on YouTube in real time (returns titles, artists, thumbnails, durations).</p>
+            <a href="/api/youtube/search?q=kesariya" target="_blank" class="inline-block text-xs text-amber-400 hover:underline">Test Live Search &rarr;</a>
+          </div>
+
+          <!-- Endpoint 5 (NEW: On-Demand Play) -->
+          <div class="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2">
+            <div class="flex items-center space-x-3">
+              <span class="px-2.5 py-1 bg-blue-500/20 text-blue-400 rounded-md text-xs font-mono font-bold">POST</span>
+              <span class="font-mono text-sm text-slate-200">/api/youtube/play</span>
+            </div>
+            <p class="text-xs text-slate-400">Send JSON <code class="text-indigo-400 font-mono">{ "videoId": "..." }</code>. Auto-caches the song into your Supabase library and returns the direct ad-free playable audio URL!</p>
+          </div>
         </div>
       </div>
     </section>
@@ -302,15 +353,121 @@
 
     // Switch Tabs
     function switchTab(tab) {
-      ['library', 'add', 'tracker', 'api-docs'].forEach(t => {
-        document.getElementById(`tab-${t}`).classList.add('hidden');
-        document.getElementById(`tabBtn-${t}`).className = 'px-5 py-2.5 rounded-xl font-medium text-sm transition text-slate-400 hover:text-white hover:bg-slate-800';
+      ['library', 'yt-search', 'add', 'tracker', 'api-docs'].forEach(t => {
+        const el = document.getElementById(`tab-${t}`);
+        const btn = document.getElementById(`tabBtn-${t}`);
+        if (el) el.classList.add('hidden');
+        if (btn) btn.className = 'px-5 py-2.5 rounded-xl font-medium text-sm transition text-slate-400 hover:text-white hover:bg-slate-800 whitespace-nowrap';
       });
-      document.getElementById(`tab-${tab}`).classList.remove('hidden');
-      document.getElementById(`tabBtn-${tab}`).className = 'px-5 py-2.5 rounded-xl font-medium text-sm transition bg-indigo-600 text-white shadow';
+      const activeEl = document.getElementById(`tab-${tab}`);
+      const activeBtn = document.getElementById(`tabBtn-${tab}`);
+      if (activeEl) activeEl.classList.remove('hidden');
+      if (activeBtn) activeBtn.className = 'px-5 py-2.5 rounded-xl font-medium text-sm transition bg-indigo-600 text-white shadow whitespace-nowrap';
 
       if (tab === 'library') loadSongs();
       if (tab === 'tracker') loadSources();
+    }
+
+    // Handle Live YouTube Search
+    async function handleLiveSearch(e) {
+      e.preventDefault();
+      const q = document.getElementById('liveSearchInput').value.trim();
+      const btn = document.getElementById('liveSearchBtn');
+      const container = document.getElementById('liveSearchResults');
+
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i><span>Searching...</span>';
+      container.innerHTML = '<div class="col-span-full py-12 text-center text-slate-400"><i class="fa-solid fa-spinner fa-spin text-2xl mb-2 text-amber-400"></i><p>Searching YouTube for "' + q + '"...</p></div>';
+
+      try {
+        const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}&limit=9`);
+        const json = await res.json();
+
+        if (json.success && json.results && json.results.length > 0) {
+          container.innerHTML = json.results.map(item => `
+            <div class="glass p-4 rounded-2xl flex flex-col justify-between space-y-3 hover:border-slate-700 transition">
+              <div class="flex space-x-3">
+                <img src="${item.thumbnail}" class="w-16 h-16 rounded-xl object-cover bg-slate-800 border border-slate-700 flex-shrink-0">
+                <div class="overflow-hidden">
+                  <h4 class="font-bold text-sm text-slate-200 line-clamp-2 leading-tight" title="${item.title}">${item.title}</h4>
+                  <p class="text-xs text-slate-400 mt-1">${item.artist}</p>
+                  <p class="text-xs font-mono text-amber-400 mt-0.5">${formatTime(item.duration)}</p>
+                </div>
+              </div>
+              <div class="pt-2 border-t border-slate-800/80 flex items-center justify-between">
+                <a href="${item.url}" target="_blank" class="text-xs text-slate-400 hover:text-red-400 flex items-center space-x-1" title="View on YouTube">
+                  <i class="fa-brands fa-youtube text-red-500"></i>
+                  <span>Watch</span>
+                </a>
+                <button onclick="playLiveSearchResult('${item.id}', this)" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center space-x-1.5 shadow transition">
+                  <i class="fa-solid fa-play text-[10px]"></i>
+                  <span>Play Ad-Free</span>
+                </button>
+              </div>
+            </div>
+          `).join('');
+        } else {
+          container.innerHTML = '<div class="col-span-full py-12 text-center text-slate-400">No results found for "' + q + '". Try another keyword.</div>';
+        }
+      } catch (err) {
+        container.innerHTML = '<div class="col-span-full py-12 text-center text-red-400">Search error: ' + err.message + '</div>';
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-bolt"></i><span>Search World</span>';
+      }
+    }
+
+    // Play Live Search Result (Auto-caches & Plays immediately)
+    async function playLiveSearchResult(videoId, btn) {
+      const origText = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-xs"></i><span>Loading...</span>';
+
+      try {
+        const res = await fetch('/api/youtube/play', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ videoId })
+        });
+        const json = await res.json();
+
+        if (json.success && json.song) {
+          showToast(`Now Playing: ${json.song.title}`);
+          
+          // Play in a global audio object
+          let player = document.getElementById('globalFloatingPlayer');
+          if (!player) {
+            player = document.createElement('div');
+            player.id = 'globalFloatingPlayer';
+            player.className = 'fixed bottom-6 left-6 z-50 glass px-5 py-3 rounded-2xl shadow-2xl flex items-center space-x-4 border border-indigo-500/30';
+            document.body.appendChild(player);
+          }
+          player.innerHTML = `
+            <img src="${json.song.thumbnail_url || 'https://via.placeholder.com/60'}" class="w-12 h-12 rounded-xl object-cover border border-slate-700">
+            <div class="max-w-xs">
+              <p class="font-bold text-xs text-white line-clamp-1">${json.song.title}</p>
+              <p class="text-[11px] text-slate-400">${json.song.artist} • <span class="text-green-400">Ad-Free</span></p>
+            </div>
+            <audio autoplay controls src="${json.song.audio_url}" class="h-8 w-56"></audio>
+            <button onclick="document.getElementById('globalFloatingPlayer').remove()" class="text-slate-400 hover:text-white p-1">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          `;
+
+          btn.innerHTML = '<i class="fa-solid fa-check text-xs"></i><span>Playing!</span>';
+        } else {
+          showToast(json.error || 'Playback error', false);
+          btn.innerHTML = origText;
+        }
+      } catch (err) {
+        showToast(err.message, false);
+        btn.innerHTML = origText;
+      } finally {
+        setTimeout(() => {
+          btn.disabled = false;
+          if (btn.innerHTML.includes('Playing!')) btn.innerHTML = origText;
+        }, 5000);
+      }
     }
 
     // Show Toast
