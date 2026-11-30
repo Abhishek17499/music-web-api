@@ -8,7 +8,8 @@ require('dotenv').config();
 const { supabase } = require('./services/supabase');
 const { processYoutubeSong } = require('./services/downloader');
 const { syncAllSources, startSyncScheduler } = require('./services/syncWorker');
-const { uploadFile, deleteFile, isR2Configured } = require('./services/storage');
+const { uploadFile, deleteFile, b2Client, isB2Configured, isR2Configured, getActiveStorageProvider } = require('./services/storage');
+const { GetObjectCommand } = require('@aws-sdk/client-s3');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -57,7 +58,7 @@ app.get('/api/songs', async (req, res) => {
       page,
       limit,
       total: count,
-      storage_provider: isR2Configured ? 'cloudflare_r2' : 'supabase',
+      storage_provider: getActiveStorageProvider(),
       data
     });
   } catch (err) {
@@ -104,6 +105,57 @@ app.get('/api/songs/:id', async (req, res) => {
     res.json({ success: true, data });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 4. GET /api/b2-stream/:category/:fileName - Stream audio or covers from Backblaze B2 Private Storage (Supports HTTP 206 Range for seamless seeking)
+app.get('/api/b2-stream/:category/:fileName', async (req, res) => {
+  try {
+    if (!isB2Configured || !b2Client) {
+      return res.status(503).json({ success: false, error: 'Backblaze B2 storage is not configured' });
+    }
+
+    const { category, fileName } = req.params;
+    const key = `${category}/${fileName}`;
+    const range = req.headers.range;
+
+    const commandParams = {
+      Bucket: process.env.B2_BUCKET_NAME,
+      Key: key
+    };
+
+    if (range) {
+      commandParams.Range = range;
+    }
+
+    const command = new GetObjectCommand(commandParams);
+    const data = await b2Client.send(command);
+
+    const defaultContentType = category === 'audio' ? 'audio/mpeg' : 'image/jpeg';
+    const headers = {
+      'Content-Type': data.ContentType || defaultContentType,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'public, max-age=31536000, immutable'
+    };
+
+    if (data.ContentLength) {
+      headers['Content-Length'] = data.ContentLength;
+    }
+    if (data.ContentRange) {
+      headers['Content-Range'] = data.ContentRange;
+    }
+
+    const statusCode = range ? 206 : 200;
+    res.writeHead(statusCode, headers);
+    data.Body.pipe(res);
+  } catch (err) {
+    if (err.name === 'NoSuchKey' || err.$metadata?.httpStatusCode === 404) {
+      return res.status(404).json({ success: false, error: 'File not found in Backblaze B2 storage' });
+    }
+    console.error('[B2 Stream Error]:', err.message);
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, error: 'Streaming error: ' + err.message });
+    }
   }
 });
 
@@ -343,7 +395,10 @@ app.delete('/api/admin/songs/:id', async (req, res) => {
       const fileName = parts.pop();
       const category = parts.pop() || 'audio';
       const key = `${category}/${fileName}`;
-      await deleteFile(key, 'audio', isR2Configured ? 'cloudflare_r2' : 'supabase');
+      const provider = song.audio_url.includes('b2-stream')
+        ? 'backblaze_b2'
+        : (song.audio_url.includes('r2') ? 'cloudflare_r2' : 'supabase');
+      await deleteFile(key, category, provider);
     }
 
     const { error } = await supabase.from('songs').delete().eq('id', id);
@@ -497,7 +552,7 @@ app.listen(PORT, () => {
   console.log(`🎵 Music API & Admin Server running on port ${PORT}`);
   console.log(`📡 Admin Panel: http://localhost:${PORT}`);
   console.log(`🚀 REST API:   http://localhost:${PORT}/api/songs`);
-  console.log(`☁️ Storage Provider: ${isR2Configured ? 'Cloudflare R2' : 'Supabase Storage'}`);
+  console.log(`☁️ Storage Provider: ${getActiveStorageProvider()}`);
   console.log(`===============================================`);
 
   const syncInterval = parseInt(process.env.SYNC_INTERVAL_MINUTES) || 60;

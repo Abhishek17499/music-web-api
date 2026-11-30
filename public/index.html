@@ -21,7 +21,7 @@
       </div>
       <div>
         <h1 class="text-xl font-bold tracking-tight">Music Hub & API</h1>
-        <p class="text-xs text-slate-400">Powered by Supabase & yt-dlp</p>
+        <p id="storageSubtitle" class="text-xs text-slate-400">Powered by Backblaze B2 & yt-dlp</p>
       </div>
     </div>
     <div class="flex items-center space-x-3">
@@ -495,6 +495,15 @@
         const res = await fetch('/api/songs?limit=100');
         const json = await res.json();
         if (json.success) {
+          if (json.storage_provider) {
+            const providerNames = {
+              'backblaze_b2': 'Backblaze B2 (10 GB Free)',
+              'cloudflare_r2': 'Cloudflare R2 (10 GB Free)',
+              'supabase': 'Supabase Storage'
+            };
+            const sub = document.getElementById('storageSubtitle');
+            if (sub) sub.innerText = `Storage: ${providerNames[json.storage_provider] || json.storage_provider} • yt-dlp`;
+          }
           currentSongs = json.data;
           renderSongs(currentSongs);
           updateStats(json.total || currentSongs.length);
