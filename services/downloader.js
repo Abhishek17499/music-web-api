@@ -199,17 +199,17 @@ async function processYoutubeSong(youtubeUrl, source = 'manual', meta = null) {
     };
   }
 
-  // Single video download with fallback
-  const infoJsonCmd = `${YT_BIN} ${getYtExtraArgs()} --dump-json --no-playlist "${youtubeUrl}"`;
+  // Single video download with fallback (using fast single-json API)
+  const infoJsonCmd = `${YT_BIN} ${getYtExtraArgs()} --flat-playlist --dump-single-json "${youtubeUrl}"`;
   const infoOutput = await runCommand(infoJsonCmd);
   const info = JSON.parse(infoOutput);
 
   return await processSingleVideo(
     info.id,
     info.title,
-    info.artist || info.creator || info.uploader || 'Unknown Artist',
+    info.artist || info.creator || info.uploader || info.channel || 'Unknown Artist',
     Math.round(info.duration || 0),
-    info.thumbnail,
+    info.thumbnail || (info.thumbnails && info.thumbnails.length ? info.thumbnails[info.thumbnails.length - 1].url : null),
     source
   );
 }

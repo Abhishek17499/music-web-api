@@ -212,9 +212,10 @@ app.get('/api/youtube/search', async (req, res) => {
 // POST /api/youtube/play - On-Demand Play (Auto-caches song into DB & returns ad-free stream)
 app.post('/api/youtube/play', async (req, res) => {
   try {
-    const { videoId, title, artist, duration, thumbnail } = req.body;
+    const videoId = req.body.videoId || req.body.id;
+    const { title, artist, duration, thumbnail } = req.body;
     if (!videoId) {
-      return res.status(400).json({ success: false, error: 'videoId is required' });
+      return res.status(400).json({ success: false, error: 'videoId or id is required in request body' });
     }
 
     // 1. Check if already in DB
