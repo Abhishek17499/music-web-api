@@ -240,16 +240,17 @@
         <table class="w-full text-left text-sm text-slate-300">
           <thead class="bg-slate-900/60 text-xs uppercase font-semibold text-slate-400 border-b border-slate-800">
             <tr>
-              <th class="py-4 px-5">Name</th>
+              <th class="py-4 px-5">Name / Playlist Title</th>
               <th class="py-4 px-4">Type</th>
               <th class="py-4 px-4">YouTube URL / Link</th>
+              <th class="py-4 px-4">Total Videos</th>
               <th class="py-4 px-4">Last Checked</th>
               <th class="py-4 px-5 text-right">Action</th>
             </tr>
           </thead>
           <tbody id="sourcesTableBody" class="divide-y divide-slate-800/60">
             <tr>
-              <td colspan="5" class="py-6 text-center text-slate-500">Loading tracked sources...</td>
+              <td colspan="6" class="py-6 text-center text-slate-500">Loading tracked sources...</td>
             </tr>
           </tbody>
         </table>
@@ -499,9 +500,14 @@
               ? `https://www.youtube.com/playlist?list=${s.source_id}` 
               : `https://www.youtube.com/channel/${s.source_id}`;
 
+            const displayName = s.playlist_title || s.name;
+
             return `
               <tr class="hover:bg-slate-800/40">
-                <td class="py-3 px-5 font-semibold text-slate-200">${s.name}</td>
+                <td class="py-3 px-5">
+                  <p class="font-semibold text-slate-200 line-clamp-1">${displayName}</p>
+                  ${s.playlist_title && s.name !== s.playlist_title ? `<p class="text-xs text-slate-400">${s.name}</p>` : ''}
+                </td>
                 <td class="py-3 px-4 capitalize text-slate-400">
                   <span class="inline-flex items-center space-x-1">
                     <i class="fa-solid ${s.source_type === 'playlist' ? 'fa-list-music' : 'fa-tv'} text-xs text-indigo-400"></i>
@@ -511,9 +517,17 @@
                 <td class="py-3 px-4">
                   <a href="${ytUrl}" target="_blank" class="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/20 hover:text-red-300 transition text-xs font-mono border border-red-500/20" title="Open in YouTube">
                     <i class="fa-brands fa-youtube text-red-500"></i>
-                    <span class="truncate max-w-[260px]">${ytUrl}</span>
+                    <span class="truncate max-w-[220px]">${ytUrl}</span>
                     <i class="fa-solid fa-arrow-up-right-from-square text-[10px]"></i>
                   </a>
+                </td>
+                <td class="py-3 px-4">
+                  ${s.total_videos !== null && s.total_videos !== undefined
+                    ? `<span class="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 font-semibold text-xs border border-emerald-500/20">
+                         <i class="fa-solid fa-layer-group text-[10px]"></i>
+                         <span>${s.total_videos} Videos</span>
+                       </span>`
+                    : '<span class="text-xs text-slate-500 font-mono">--</span>'}
                 </td>
                 <td class="py-3 px-4 text-xs text-slate-500">${s.last_checked_at ? new Date(s.last_checked_at).toLocaleString() : 'Not yet'}</td>
                 <td class="py-3 px-5 text-right">

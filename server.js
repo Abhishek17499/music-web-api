@@ -234,6 +234,28 @@ app.delete('/api/admin/songs/:id', async (req, res) => {
   }
 });
 
+// In-memory cache for playlist video counts
+const sourceInfoCache = {};
+const { exec } = require('child_process');
+
+function fetchSourceMetaInBackground(sourceType, sourceId) {
+  if (sourceType !== 'playlist') return;
+  if (sourceInfoCache[sourceId] && (Date.now() - sourceInfoCache[sourceId].timestamp < 1000 * 60 * 30)) {
+    return; // Cached for 30 minutes
+  }
+
+  const cmd = `python -m yt_dlp --flat-playlist --dump-single-json --playlist-items 0 "https://www.youtube.com/playlist?list=${sourceId}"`;
+  exec(cmd, { maxBuffer: 1024 * 1024 * 10 }, (err, stdout) => {
+    if (!err && stdout) {
+      try {
+        const parsed = JSON.parse(stdout);
+        const count = parsed.playlist_count !== undefined ? parsed.playlist_count : (parsed.entries ? parsed.entries.length : null);
+        sourceInfoCache[sourceId] = { count, title: parsed.title, timestamp: Date.now() };
+      } catch (e) {}
+    }
+  });
+}
+
 // 8. GET /api/admin/sources - Get tracked YouTube channels / playlists
 app.get('/api/admin/sources', async (req, res) => {
   try {
@@ -243,7 +265,20 @@ app.get('/api/admin/sources', async (req, res) => {
       .order('created_at', { ascending: false });
 
     if (error) throw error;
-    res.json({ success: true, data });
+
+    const sourcesWithMeta = data.map((s) => {
+      // Trigger background update if not cached
+      fetchSourceMetaInBackground(s.source_type, s.source_id);
+
+      const cached = sourceInfoCache[s.source_id];
+      return {
+        ...s,
+        total_videos: cached ? cached.count : null,
+        playlist_title: cached ? cached.title : null
+      };
+    });
+
+    res.json({ success: true, data: sourcesWithMeta });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
