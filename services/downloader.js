@@ -23,9 +23,11 @@ if (process.env.YOUTUBE_COOKIES) {
 }
 
 function getYtExtraArgs() {
-  let args = '--js-runtimes node --extractor-args "youtube:player_client=android_vr,android,web_embedded,web"';
+  let args = '--js-runtimes node --remote-components ejs:github';
   if (fs.existsSync(COOKIES_PATH)) {
     args += ` --cookies "${COOKIES_PATH}"`;
+  } else {
+    args += ' --extractor-args "youtube:player_client=android_vr,web_embedded,web"';
   }
   return args;
 }
@@ -65,7 +67,7 @@ async function processSingleVideo(videoId, title, artist, duration, rawThumbnail
 
   // 1. Download Optimized MP3 (128kbps - only ~2.5 MB per song!)
   const audioFilePath = path.join(TEMP_DIR, `${videoId}.mp3`);
-  const downloadAudioCmd = `${YT_BIN} ${getYtExtraArgs()} -x --audio-format mp3 --audio-quality 5 -o "${path.join(TEMP_DIR, `${videoId}.%(ext)s`)}" --no-playlist "https://www.youtube.com/watch?v=${videoId}"`;
+  const downloadAudioCmd = `${YT_BIN} ${getYtExtraArgs()} -f "ba/b" -x --audio-format mp3 --audio-quality 5 -o "${path.join(TEMP_DIR, `${videoId}.%(ext)s`)}" --no-playlist "https://www.youtube.com/watch?v=${videoId}"`;
   console.log(`[Downloader] Downloading optimized audio for ${videoId}...`);
   await runCommand(downloadAudioCmd);
 

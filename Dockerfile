@@ -12,9 +12,9 @@ RUN apt-get update && apt-get install -y \
 # Install yt-dlp globally
 RUN pip3 install yt-dlp --break-system-packages && ln -sf /usr/local/bin/yt-dlp /usr/bin/yt-dlp
 
-# Configure yt-dlp system-wide: use Node.js runtime and Android/Web player client to bypass YouTube 429 bot blocks
+# Configure yt-dlp system-wide: use Node.js runtime and remote challenge solver script
 RUN mkdir -p /etc/yt-dlp && \
-    printf -- '--js-runtimes node\n--extractor-args "youtube:player_client=android,web"\n' > /etc/yt-dlp/config && \
+    printf -- '--js-runtimes node\n--remote-components ejs:github\n' > /etc/yt-dlp/config && \
     cp /etc/yt-dlp/config /etc/yt-dlp.conf
 
 WORKDIR /app
