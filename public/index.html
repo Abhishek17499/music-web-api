@@ -536,6 +536,11 @@
               </tr>
             `;
           }).join('');
+
+          // If count is still loading, auto-check again in 3 seconds
+          if (json.data.some(s => s.source_type === 'playlist' && (s.total_videos === null || s.total_videos === undefined))) {
+            setTimeout(loadSources, 3000);
+          }
         }
       } catch (err) {
         console.error(err);

@@ -6,10 +6,11 @@ RUN apt-get update && apt-get install -y \
     python3-pip \
     ffmpeg \
     curl \
+    && ln -sf /usr/bin/python3 /usr/bin/python \
     && rm -rf /var/lib/apt/lists/*
 
 # Install yt-dlp globally
-RUN pip3 install yt-dlp --break-system-packages
+RUN pip3 install yt-dlp --break-system-packages && ln -sf /usr/local/bin/yt-dlp /usr/bin/yt-dlp
 
 WORKDIR /app
 

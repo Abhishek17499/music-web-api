@@ -237,6 +237,7 @@ app.delete('/api/admin/songs/:id', async (req, res) => {
 // In-memory cache for playlist video counts
 const sourceInfoCache = {};
 const { exec } = require('child_process');
+const YT_BIN = process.platform === 'win32' ? 'python -m yt_dlp' : 'yt-dlp';
 
 function fetchSourceMetaInBackground(sourceType, sourceId) {
   if (sourceType !== 'playlist') return;
@@ -244,13 +245,18 @@ function fetchSourceMetaInBackground(sourceType, sourceId) {
     return; // Cached for 30 minutes
   }
 
-  const cmd = `python -m yt_dlp --flat-playlist --dump-single-json --playlist-items 0 "https://www.youtube.com/playlist?list=${sourceId}"`;
+  const cmd = `${YT_BIN} --flat-playlist --dump-single-json --playlist-items 0 "https://www.youtube.com/playlist?list=${sourceId}"`;
   exec(cmd, { maxBuffer: 1024 * 1024 * 10 }, (err, stdout) => {
-    if (!err && stdout) {
+    if (err) {
+      console.warn(`[Meta] Error fetching info for ${sourceId}:`, err.message);
+      return;
+    }
+    if (stdout) {
       try {
         const parsed = JSON.parse(stdout);
         const count = parsed.playlist_count !== undefined ? parsed.playlist_count : (parsed.entries ? parsed.entries.length : null);
         sourceInfoCache[sourceId] = { count, title: parsed.title, timestamp: Date.now() };
+        console.log(`[Meta] Fetched info for ${sourceId}: ${count} videos, title: ${parsed.title}`);
       } catch (e) {}
     }
   });

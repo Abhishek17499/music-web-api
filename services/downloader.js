@@ -4,6 +4,8 @@ const path = require('path');
 const { supabase } = require('./supabase');
 const { uploadFile } = require('./storage');
 
+const YT_BIN = process.platform === 'win32' ? 'python -m yt_dlp' : 'yt-dlp';
+
 const TEMP_DIR = path.join(__dirname, '..', 'temp');
 if (!fs.existsSync(TEMP_DIR)) {
   fs.mkdirSync(TEMP_DIR, { recursive: true });
@@ -38,7 +40,7 @@ async function processSingleVideo(videoId, title, artist, duration, rawThumbnail
 
   // 1. Download MP3
   const audioFilePath = path.join(TEMP_DIR, `${videoId}.mp3`);
-  const downloadAudioCmd = `python -m yt_dlp -x --audio-format mp3 --audio-quality 0 -o "${path.join(TEMP_DIR, `${videoId}.%(ext)s`)}" --no-playlist "https://www.youtube.com/watch?v=${videoId}"`;
+  const downloadAudioCmd = `${YT_BIN} -x --audio-format mp3 --audio-quality 0 -o "${path.join(TEMP_DIR, `${videoId}.%(ext)s`)}" --no-playlist "https://www.youtube.com/watch?v=${videoId}"`;
   console.log(`[Downloader] Downloading audio for ${videoId}...`);
   await runCommand(downloadAudioCmd);
 
@@ -116,7 +118,7 @@ async function processYoutubeSong(youtubeUrl, source = 'manual') {
 
   if (isPlaylist) {
     console.log(`[Downloader] Detected Playlist! Extracting playlist items...`);
-    const cmd = `python -m yt_dlp --flat-playlist --dump-single-json "${youtubeUrl}"`;
+    const cmd = `${YT_BIN} --flat-playlist --dump-single-json "${youtubeUrl}"`;
     const output = await runCommand(cmd);
     const playlistData = JSON.parse(output);
 
@@ -152,7 +154,7 @@ async function processYoutubeSong(youtubeUrl, source = 'manual') {
   }
 
   // Single video download
-  const infoJsonCmd = `python -m yt_dlp --dump-json --no-playlist "${youtubeUrl}"`;
+  const infoJsonCmd = `${YT_BIN} --dump-json --no-playlist "${youtubeUrl}"`;
   const infoOutput = await runCommand(infoJsonCmd);
   const info = JSON.parse(infoOutput);
 
