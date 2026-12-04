@@ -14,6 +14,11 @@ if (!fs.existsSync(TEMP_DIR)) {
 // Write cookies to temp file if configured in environment variables or cloud storage
 const COOKIES_PATH = path.join(TEMP_DIR, 'cookies.txt');
 
+function parseYtDlpJson(raw) {
+  const cleaned = String(raw || '').replace(/^\uFEFF/, '').trim();
+  return JSON.parse(cleaned);
+}
+
 async function initCookies() {
   if (process.env.YOUTUBE_COOKIES_BASE64) {
     try {
@@ -26,6 +31,18 @@ async function initCookies() {
     }
   }
 
+  // Prefer persistent Cloud Storage cookies uploaded via Dashboard over raw env var
+  if (downloadConfigFile) {
+    try {
+      const stored = await downloadConfigFile('cookies.txt');
+      if (stored && stored.length > 50) {
+        fs.writeFileSync(COOKIES_PATH, stored, 'utf8');
+        console.log('[Downloader] Successfully restored cookies from cloud storage! Size:', stored.length);
+        return;
+      }
+    } catch (e) {}
+  }
+
   if (process.env.YOUTUBE_COOKIES) {
     try {
       let cleanCookies = process.env.YOUTUBE_COOKIES;
@@ -33,26 +50,19 @@ async function initCookies() {
         cleanCookies = cleanCookies.replace(/\\n/g, '\n').replace(/\\r/g, '\r');
       }
       fs.writeFileSync(COOKIES_PATH, cleanCookies, 'utf8');
-      console.log('[Downloader] Initialized cookies from env, size:', cleanCookies.length);
+      console.log('[Downloader] Initialized cookies from env fallback, size:', cleanCookies.length);
       return;
     } catch (e) {
       console.warn('[Downloader] Warning writing cookies.txt:', e.message);
     }
   }
-
-  // Restore from persistent Cloud Storage if available
-  if (!fs.existsSync(COOKIES_PATH) && downloadConfigFile) {
-    try {
-      const stored = await downloadConfigFile('cookies.txt');
-      if (stored && stored.length > 50) {
-        fs.writeFileSync(COOKIES_PATH, stored, 'utf8');
-        console.log('[Downloader] Successfully restored cookies from cloud storage! Size:', stored.length);
-      }
-    } catch (e) {}
-  }
 }
 
-initCookies();
+const cookiesReadyPromise = initCookies();
+
+async function ensureCookiesInitialized() {
+  await cookiesReadyPromise;
+}
 
 function getYtExtraArgs() {
   let args = '--js-runtimes node --remote-components ejs:github';
@@ -197,7 +207,7 @@ async function processYoutubeSong(youtubeUrl, source = 'manual', meta = null) {
     console.log(`[Downloader] Detected Playlist! Extracting playlist items...`);
     const cmd = `${YT_BIN} ${getYtExtraArgs()} --flat-playlist --dump-single-json "${youtubeUrl}"`;
     const output = await runCommand(cmd);
-    const playlistData = JSON.parse(output);
+    const playlistData = parseYtDlpJson(output);
 
     const entries = playlistData.entries || [];
     console.log(`[Downloader] Found ${entries.length} songs in playlist: "${playlistData.title}"`);
@@ -233,7 +243,7 @@ async function processYoutubeSong(youtubeUrl, source = 'manual', meta = null) {
   // Single video download with fallback (using fast single-json API)
   const infoJsonCmd = `${YT_BIN} ${getYtExtraArgs()} --flat-playlist --dump-single-json "${youtubeUrl}"`;
   const infoOutput = await runCommand(infoJsonCmd);
-  const info = JSON.parse(infoOutput);
+  const info = parseYtDlpJson(infoOutput);
 
   return await processSingleVideo(
     info.id,
@@ -245,4 +255,10 @@ async function processYoutubeSong(youtubeUrl, source = 'manual', meta = null) {
   );
 }
 
-module.exports = { processYoutubeSong };
+module.exports = {
+  processYoutubeSong,
+  YT_BIN,
+  getYtExtraArgs,
+  ensureCookiesInitialized,
+  parseYtDlpJson
+};

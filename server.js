@@ -6,13 +6,10 @@ const fs = require('fs');
 require('dotenv').config();
 
 const { supabase } = require('./services/supabase');
-const { processYoutubeSong } = require('./services/downloader');
-const { syncAllSources, startSyncScheduler } = require('./services/syncWorker');
+const { processYoutubeSong, YT_BIN, getYtExtraArgs, parseYtDlpJson } = require('./services/downloader');
+const { syncAllSources, startSyncScheduler, getSyncStatus } = require('./services/syncWorker');
 const { uploadFile, deleteFile, b2Client, isB2Configured, isR2Configured, getActiveStorageProvider } = require('./services/storage');
 const { GetObjectCommand } = require('@aws-sdk/client-s3');
-
-const YT_BIN = process.platform === 'win32' ? 'python -m yt_dlp' : 'yt-dlp';
-const YT_EXTRA_ARGS = '--js-runtimes node --extractor-args "youtube:player_client=android,web"';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -190,7 +187,7 @@ app.get('/api/youtube/search', async (req, res) => {
     }
 
     const limit = Math.min(parseInt(req.query.limit) || 6, 15);
-    const cmd = `${YT_BIN} ${YT_EXTRA_ARGS} "ytsearch${limit}:${query.replace(/"/g, '')}" --flat-playlist --dump-single-json`;
+    const cmd = `${YT_BIN} ${getYtExtraArgs()} "ytsearch${limit}:${query.replace(/"/g, '')}" --flat-playlist --dump-single-json`;
 
     exec(cmd, { maxBuffer: 1024 * 1024 * 10 }, (err, stdout) => {
       if (err) {
@@ -198,7 +195,7 @@ app.get('/api/youtube/search', async (req, res) => {
       }
 
       try {
-        const parsed = JSON.parse(stdout);
+        const parsed = parseYtDlpJson(stdout);
         const results = (parsed.entries || []).map(entry => {
           const thumb = entry.thumbnails && entry.thumbnails.length 
             ? entry.thumbnails[entry.thumbnails.length - 1].url 
@@ -465,28 +462,33 @@ app.post('/api/admin/cookies', upload.single('cookieFile'), async (req, res) => 
   }
 });
 
-// In-memory cache for playlist video counts
+// In-memory cache for playlist video counts and per-playlist video IDs
 const sourceInfoCache = {};
+const inFlightMeta = {};
 const { exec } = require('child_process');
 
 function fetchSourceMetaInBackground(sourceType, sourceId) {
   if (sourceType !== 'playlist') return;
+  if (inFlightMeta[sourceId]) return;
   if (sourceInfoCache[sourceId] && (Date.now() - sourceInfoCache[sourceId].timestamp < 1000 * 60 * 30)) {
     return; // Cached for 30 minutes
   }
 
-  const cmd = `${YT_BIN} ${YT_EXTRA_ARGS} --flat-playlist --dump-single-json --playlist-items 0 "https://www.youtube.com/playlist?list=${sourceId}"`;
-  exec(cmd, { maxBuffer: 1024 * 1024 * 10 }, (err, stdout) => {
+  inFlightMeta[sourceId] = true;
+  const cmd = `${YT_BIN} ${getYtExtraArgs()} --flat-playlist --dump-single-json "https://www.youtube.com/playlist?list=${sourceId}"`;
+  exec(cmd, { maxBuffer: 1024 * 1024 * 20 }, (err, stdout) => {
+    inFlightMeta[sourceId] = false;
     if (err) {
       console.warn(`[Meta] Error fetching info for ${sourceId}:`, err.message);
       return;
     }
     if (stdout) {
       try {
-        const parsed = JSON.parse(stdout);
-        const count = parsed.playlist_count !== undefined ? parsed.playlist_count : (parsed.entries ? parsed.entries.length : null);
-        sourceInfoCache[sourceId] = { count, title: parsed.title, timestamp: Date.now() };
-        console.log(`[Meta] Fetched info for ${sourceId}: ${count} videos, title: ${parsed.title}`);
+        const parsed = parseYtDlpJson(stdout);
+        const videoIds = (parsed.entries || []).map(e => e && e.id).filter(Boolean);
+        const count = parsed.playlist_count !== undefined ? parsed.playlist_count : videoIds.length;
+        sourceInfoCache[sourceId] = { count, title: parsed.title, videoIds, timestamp: Date.now() };
+        console.log(`[Meta] Fetched info for ${sourceId}: ${count} videos (${videoIds.length} IDs), title: ${parsed.title}`);
       } catch (e) {}
     }
   });
@@ -502,26 +504,31 @@ app.get('/api/admin/sources', async (req, res) => {
 
     if (error) throw error;
 
-    // Get total count of auto-downloaded songs
-    const { count: downloadedCount } = await supabase
+    // Load all downloaded youtube_ids once so each playlist gets its OWN accurate downloaded count
+    const { data: songRows } = await supabase
       .from('songs')
-      .select('*', { count: 'exact', head: true })
-      .eq('source', 'youtube_auto');
+      .select('youtube_id');
+    const downloadedIdSet = new Set((songRows || []).map(r => r.youtube_id).filter(Boolean));
 
     const sourcesWithMeta = data.map((s) => {
       // Trigger background update if not cached
       fetchSourceMetaInBackground(s.source_type, s.source_id);
 
       const cached = sourceInfoCache[s.source_id];
+      let sourceDownloadedCount = null;
+      if (cached && Array.isArray(cached.videoIds)) {
+        sourceDownloadedCount = cached.videoIds.filter(id => downloadedIdSet.has(id)).length;
+      }
+
       return {
         ...s,
         total_videos: cached ? cached.count : null,
-        downloaded_count: downloadedCount || 0,
+        downloaded_count: sourceDownloadedCount,
         playlist_title: cached ? cached.title : null
       };
     });
 
-    res.json({ success: true, data: sourcesWithMeta });
+    res.json({ success: true, sync_status: getSyncStatus(), data: sourcesWithMeta });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -566,6 +573,13 @@ app.post('/api/admin/sources', async (req, res) => {
       .single();
 
     if (error) throw error;
+
+    // Immediately load metadata and kick off sync in background
+    fetchSourceMetaInBackground(data.source_type, data.source_id);
+    if (data.auto_download) {
+      syncAllSources().catch(err => console.error('[Sources] Auto-sync trigger error:', err.message));
+    }
+
     res.json({ success: true, data });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });

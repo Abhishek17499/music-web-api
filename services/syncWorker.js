@@ -1,18 +1,36 @@
 const xml2js = require('xml2js');
 const { exec } = require('child_process');
 const { supabase } = require('./supabase');
-const { processYoutubeSong } = require('./downloader');
+const {
+  processYoutubeSong,
+  YT_BIN,
+  getYtExtraArgs,
+  ensureCookiesInitialized,
+  parseYtDlpJson
+} = require('./downloader');
 
 const parser = new xml2js.Parser();
-const YT_BIN = process.platform === 'win32' ? 'python -m yt_dlp' : 'yt-dlp';
-const YT_EXTRA_ARGS = '--js-runtimes node --extractor-args "youtube:player_client=android,web"';
+
+let isSyncRunning = false;
+let syncStatus = {
+  running: false,
+  processed: 0,
+  skipped: 0,
+  failed: 0,
+  lastError: null,
+  lastRunAt: null
+};
+
+function getSyncStatus() {
+  return { ...syncStatus };
+}
 
 /**
  * Fetch ALL videos from a YouTube Playlist using yt-dlp
  */
 function fetchPlaylistAllVideos(playlistId) {
   return new Promise((resolve) => {
-    const cmd = `${YT_BIN} ${YT_EXTRA_ARGS} --flat-playlist --dump-single-json "https://www.youtube.com/playlist?list=${playlistId}"`;
+    const cmd = `${YT_BIN} ${getYtExtraArgs()} --flat-playlist --dump-single-json "https://www.youtube.com/playlist?list=${playlistId}"`;
     console.log(`[SyncWorker] Scanning ALL items in playlist ${playlistId}...`);
     exec(cmd, { maxBuffer: 1024 * 1024 * 20 }, (err, stdout) => {
       if (err || !stdout) {
@@ -20,12 +38,20 @@ function fetchPlaylistAllVideos(playlistId) {
         return resolve(null);
       }
       try {
-        const data = JSON.parse(stdout);
-        const entries = (data.entries || []).map(entry => ({
-          videoId: entry.id,
-          title: entry.title || 'Untitled',
-          published: entry.upload_date || ''
-        })).filter(v => v.videoId);
+        const data = parseYtDlpJson(stdout);
+        const entries = (data.entries || []).map(entry => {
+          const thumb = entry.thumbnails && entry.thumbnails.length
+            ? entry.thumbnails[entry.thumbnails.length - 1].url
+            : `https://i.ytimg.com/vi/${entry.id}/hqdefault.jpg`;
+          return {
+            videoId: entry.id,
+            title: entry.title || 'Untitled',
+            artist: entry.uploader || entry.channel || data.title || 'Unknown Artist',
+            duration: Math.round(entry.duration || 0),
+            thumbnail: thumb,
+            published: entry.upload_date || ''
+          };
+        }).filter(v => v.videoId);
         console.log(`[SyncWorker] Successfully extracted ${entries.length} videos from playlist!`);
         resolve(entries);
       } catch (parseErr) {
@@ -89,9 +115,26 @@ async function fetchLatestVideosFromSource(source) {
  * Check all active tracked sources in Supabase and process new music
  */
 async function syncAllSources() {
+  if (isSyncRunning) {
+    console.log('[SyncWorker] Sync already in progress, skipping duplicate trigger.');
+    return { success: true, alreadyRunning: true, ...syncStatus };
+  }
+
+  isSyncRunning = true;
+  syncStatus = {
+    running: true,
+    processed: 0,
+    skipped: 0,
+    failed: 0,
+    lastError: null,
+    lastRunAt: new Date().toISOString()
+  };
+
   console.log(`[SyncWorker] Starting YouTube sync check...`);
-  
+
   try {
+    await ensureCookiesInitialized();
+
     const { data: sources, error } = await supabase
       .from('tracked_sources')
       .select('*')
@@ -99,6 +142,7 @@ async function syncAllSources() {
 
     if (error) {
       console.error('[SyncWorker] Could not fetch tracked sources:', error.message);
+      syncStatus.lastError = error.message;
       return { success: false, error: error.message };
     }
 
@@ -107,27 +151,52 @@ async function syncAllSources() {
       return { success: true, processed: 0, message: 'No tracked sources' };
     }
 
-    let totalProcessed = 0;
+    // Load all existing youtube_ids once to skip already-downloaded songs quickly
+    const { data: existingRows } = await supabase
+      .from('songs')
+      .select('youtube_id');
+    const existingSet = new Set((existingRows || []).map(r => r.youtube_id).filter(Boolean));
 
     for (const source of sources) {
       console.log(`[SyncWorker] Checking source: ${source.name} (${source.source_id})`);
       const videos = await fetchLatestVideosFromSource(source);
 
-      // Check each video against DB
       for (const video of videos) {
-        const { data: exists } = await supabase
-          .from('songs')
-          .select('id')
-          .eq('youtube_id', video.videoId)
-          .single();
+        if (existingSet.has(video.videoId)) continue;
 
-        if (!exists) {
-          console.log(`[SyncWorker] New song detected: "${video.title}" (ID: ${video.videoId})`);
-          try {
-            await processYoutubeSong(`https://www.youtube.com/watch?v=${video.videoId}`, 'youtube_auto');
-            totalProcessed++;
-          } catch (dlErr) {
-            console.error(`[SyncWorker] Failed to download ${video.videoId}:`, dlErr.message);
+        console.log(`[SyncWorker] New song detected: "${video.title}" (ID: ${video.videoId})`);
+        try {
+          const meta = video.title
+            ? {
+                videoId: video.videoId,
+                title: video.title,
+                artist: video.artist,
+                duration: video.duration,
+                thumbnail: video.thumbnail
+              }
+            : null;
+
+          const dlRes = await processYoutubeSong(
+            `https://www.youtube.com/watch?v=${video.videoId}`,
+            'youtube_auto',
+            meta
+          );
+
+          if (dlRes && dlRes.status === 'skipped') {
+            syncStatus.skipped++;
+          } else {
+            syncStatus.processed++;
+            existingSet.add(video.videoId);
+          }
+        } catch (dlErr) {
+          syncStatus.failed++;
+          syncStatus.lastError = dlErr.message;
+          console.error(`[SyncWorker] Failed to download ${video.videoId}:`, dlErr.message);
+
+          // Stop hammering YouTube in a 50-song loop if YouTube explicitly blocks this IP/cookies as a bot
+          if (dlErr.message && dlErr.message.includes('Sign in to confirm')) {
+            console.error('[SyncWorker] Aborting remaining downloads for this run: YouTube requires fresh valid cookies on this server IP.');
+            break;
           }
         }
       }
@@ -139,11 +208,15 @@ async function syncAllSources() {
         .eq('id', source.id);
     }
 
-    console.log(`[SyncWorker] Sync complete. Processed ${totalProcessed} new songs.`);
-    return { success: true, processed: totalProcessed };
+    console.log(`[SyncWorker] Sync complete. Processed: ${syncStatus.processed}, Skipped: ${syncStatus.skipped}, Failed: ${syncStatus.failed}`);
+    return { success: true, ...syncStatus };
   } catch (err) {
     console.error('[SyncWorker] Sync failed with exception:', err.message);
+    syncStatus.lastError = err.message;
     return { success: false, error: err.message };
+  } finally {
+    syncStatus.running = false;
+    isSyncRunning = false;
   }
 }
 
@@ -160,4 +233,4 @@ function startSyncScheduler(intervalMinutes = 60) {
   }, intervalMinutes * 60 * 1000);
 }
 
-module.exports = { syncAllSources, startSyncScheduler };
+module.exports = { syncAllSources, startSyncScheduler, getSyncStatus };

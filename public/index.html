@@ -272,6 +272,9 @@
         </form>
       </div>
 
+      <!-- Sync Status / Error Alert Banner -->
+      <div id="syncAlertBanner" class="hidden glass p-4 rounded-2xl border text-xs"></div>
+
       <!-- Tracked Sources List -->
       <div class="glass rounded-2xl overflow-hidden border border-slate-800">
         <table class="w-full text-left text-sm text-slate-300">
@@ -697,10 +700,29 @@
         const res = await fetch('/api/admin/sources');
         const json = await res.json();
         const tbody = document.getElementById('sourcesTableBody');
+        const banner = document.getElementById('syncAlertBanner');
+
+        if (banner) {
+          const st = json.sync_status;
+          if (st && st.running) {
+            banner.className = 'glass p-4 rounded-2xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-300 text-xs flex items-center space-x-2';
+            banner.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i><span>Background sync running... Processed: <strong>${st.processed}</strong>, Failed: <strong>${st.failed}</strong></span>`;
+          } else if (st && st.lastError) {
+            const isBotBlock = st.lastError.includes('Sign in to confirm');
+            banner.className = 'glass p-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 text-amber-300 text-xs space-y-1';
+            banner.innerHTML = isBotBlock
+              ? `<p class="font-semibold"><i class="fa-solid fa-triangle-exclamation mr-1.5"></i>YouTube Bot Check on Cloud Server (Valid Incognito Cookies Needed)</p><p class="text-amber-200/80">Render datacenter IP par YouTube ne download block kiya hai. Upari <strong>Upload Cookies</strong> button se Incognito + <code>youtube.com/robots.txt</code> wali logged-in <code>cookies.txt</code> upload karein (ya local PC se sync karein).</p>`
+              : `<p class="font-semibold"><i class="fa-solid fa-circle-exclamation mr-1.5"></i>Last Sync Warning: ${st.lastError}</p>`;
+          } else {
+            banner.className = 'hidden';
+            banner.innerHTML = '';
+          }
+        }
+
         if (json.success && json.data) {
           document.getElementById('statSources').innerText = json.data.length;
           if (json.data.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-slate-500">No YouTube sources added yet. Add one above!</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-slate-500">No YouTube sources added yet. Add one above!</td></tr>`;
             return;
           }
           tbody.innerHTML = json.data.map(s => {
@@ -709,6 +731,8 @@
               : `https://www.youtube.com/channel/${s.source_id}`;
 
             const displayName = s.playlist_title || s.name;
+            const dlDisplay = (s.downloaded_count !== null && s.downloaded_count !== undefined) ? s.downloaded_count : '--';
+            const totalDisplay = (s.total_videos !== null && s.total_videos !== undefined) ? s.total_videos : '--';
 
             return `
               <tr class="hover:bg-slate-800/40">
@@ -732,7 +756,7 @@
                 <td class="py-3 px-4">
                   <span class="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-400 font-semibold text-xs border border-emerald-500/20">
                     <i class="fa-solid fa-cloud-arrow-down text-emerald-400 text-xs"></i>
-                    <span><strong>${s.downloaded_count || 0}</strong> / ${s.total_videos || '--'} Downloaded</span>
+                    <span><strong>${dlDisplay}</strong> / ${totalDisplay} Downloaded</span>
                   </span>
                 </td>
                 <td class="py-3 px-4 text-xs text-slate-500">${s.last_checked_at ? new Date(s.last_checked_at).toLocaleString() : 'Not yet'}</td>
@@ -745,8 +769,8 @@
             `;
           }).join('');
 
-          // If count is still loading, auto-check again in 3 seconds
-          if (json.data.some(s => s.source_type === 'playlist' && (s.total_videos === null || s.total_videos === undefined))) {
+          // If count is still loading or sync is running, auto-check again in 3 seconds
+          if ((json.sync_status && json.sync_status.running) || json.data.some(s => s.source_type === 'playlist' && (s.total_videos === null || s.downloaded_count === null))) {
             setTimeout(loadSources, 3000);
           }
         }
@@ -815,6 +839,7 @@
           btn.disabled = false;
           btn.innerHTML = '<i class="fa-solid fa-rotate"></i><span>Sync YouTube Now</span>';
           loadSongs();
+          loadSources();
         }, 5000);
       }
     }
