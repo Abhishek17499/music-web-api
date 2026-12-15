@@ -9,8 +9,8 @@ RUN apt-get update && apt-get install -y \
     && ln -sf /usr/bin/python3 /usr/bin/python \
     && rm -rf /var/lib/apt/lists/*
 
-# Install yt-dlp globally
-RUN pip3 install yt-dlp --break-system-packages && ln -sf /usr/local/bin/yt-dlp /usr/bin/yt-dlp
+# Install yt-dlp[default] globally (includes bundled yt-dlp-ejs challenge solver)
+RUN pip3 install -U "yt-dlp[default]" --break-system-packages && ln -sf /usr/local/bin/yt-dlp /usr/bin/yt-dlp
 
 # Configure yt-dlp system-wide: use Node.js runtime and remote challenge solver script
 RUN mkdir -p /etc/yt-dlp && \

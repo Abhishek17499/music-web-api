@@ -403,7 +403,7 @@
                 <div class="overflow-hidden">
                   <h4 class="font-bold text-sm text-slate-200 line-clamp-2 leading-tight" title="${item.title}">${item.title}</h4>
                   <p class="text-xs text-slate-400 mt-1">${item.artist}</p>
-                  <p class="text-xs font-mono text-amber-400 mt-0.5">${formatTime(item.duration)}</p>
+                  <p class="text-xs font-mono text-amber-400 mt-0.5">${formatTime(item.duration)} ${item.is_cached ? '<span class="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-sans text-[10px]">⚡ Instant</span>' : ''}</p>
                 </div>
               </div>
               <div class="pt-2 border-t border-slate-800/80 flex items-center justify-between">
@@ -437,18 +437,23 @@
 
       try {
         const meta = lastSearchResults[videoId] || {};
-        const res = await fetch('/api/youtube/play', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            videoId,
-            title: meta.title,
-            artist: meta.artist,
-            duration: meta.duration,
-            thumbnail: meta.thumbnail
-          })
-        });
-        const json = await res.json();
+        let json;
+        if (meta.is_cached && meta.cached_song) {
+          json = { success: true, song: meta.cached_song };
+        } else {
+          const res = await fetch('/api/youtube/play', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              videoId,
+              title: meta.title,
+              artist: meta.artist,
+              duration: meta.duration,
+              thumbnail: meta.thumbnail
+            })
+          });
+          json = await res.json();
+        }
 
         if (json.success && json.song) {
           showToast(`Now Playing: ${json.song.title}`);

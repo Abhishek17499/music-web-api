@@ -6,7 +6,7 @@ const fs = require('fs');
 require('dotenv').config();
 
 const { supabase } = require('./services/supabase');
-const { processYoutubeSong, YT_BIN, getYtExtraArgs, parseYtDlpJson } = require('./services/downloader');
+const { processYoutubeSong, YT_BIN, getYtExtraArgs, ensureCookiesInitialized, parseYtDlpJson } = require('./services/downloader');
 const { syncAllSources, startSyncScheduler, getSyncStatus } = require('./services/syncWorker');
 const { uploadFile, deleteFile, b2Client, isB2Configured, isR2Configured, getActiveStorageProvider } = require('./services/storage');
 const { GetObjectCommand } = require('@aws-sdk/client-s3');
@@ -146,7 +146,9 @@ app.get('/api/b2-stream/:category/:fileName', async (req, res) => {
     const command = new GetObjectCommand(commandParams);
     const data = await b2Client.send(command);
 
-    const defaultContentType = category === 'audio' ? 'audio/mpeg' : 'image/jpeg';
+    const defaultContentType = category === 'audio'
+      ? (fileName.endsWith('.m4a') ? 'audio/mp4' : 'audio/mpeg')
+      : 'image/jpeg';
     const headers = {
       'Content-Type': data.ContentType || defaultContentType,
       'Accept-Ranges': 'bytes',
@@ -178,6 +180,8 @@ app.get('/api/b2-stream/:category/:fileName', async (req, res) => {
    ON-DEMAND YOUTUBE LIVE SEARCH & AD-FREE PLAYBACK
    ========================================================================== */
 
+const ytSearchCache = new Map();
+
 // GET /api/youtube/search?q=query - Search ANY song in the world on YouTube
 app.get('/api/youtube/search', async (req, res) => {
   try {
@@ -187,35 +191,64 @@ app.get('/api/youtube/search', async (req, res) => {
     }
 
     const limit = Math.min(parseInt(req.query.limit) || 6, 15);
-    const cmd = `${YT_BIN} ${getYtExtraArgs()} "ytsearch${limit}:${query.replace(/"/g, '')}" --flat-playlist --dump-single-json`;
+    const cacheKey = `${query.trim().toLowerCase()}::${limit}`;
+    const cached = ytSearchCache.get(cacheKey);
+    let results;
 
-    exec(cmd, { maxBuffer: 1024 * 1024 * 10 }, (err, stdout) => {
-      if (err) {
-        return res.status(500).json({ success: false, error: err.message });
+    if (cached && Date.now() - cached.timestamp < 10 * 60 * 1000) {
+      results = cached.results;
+    } else {
+      const cmd = `${YT_BIN} --js-runtimes node "ytsearch${limit}:${query.replace(/"/g, '')}" --flat-playlist --dump-single-json`;
+      const stdout = await new Promise((resolve, reject) => {
+        exec(cmd, { maxBuffer: 1024 * 1024 * 10 }, (err, out) => {
+          if (err) return reject(err);
+          resolve(out);
+        });
+      });
+
+      const parsed = parseYtDlpJson(stdout);
+      results = (parsed.entries || []).map(entry => {
+        const thumb = entry.thumbnails && entry.thumbnails.length
+          ? entry.thumbnails[entry.thumbnails.length - 1].url
+          : `https://i.ytimg.com/vi/${entry.id}/hqdefault.jpg`;
+
+        return {
+          id: entry.id,
+          title: entry.title || 'Untitled',
+          artist: entry.uploader || entry.channel || 'Unknown Artist',
+          duration: Math.round(entry.duration || 0),
+          thumbnail: thumb,
+          url: `https://www.youtube.com/watch?v=${entry.id}`
+        };
+      }).filter(item => item.id);
+
+      ytSearchCache.set(cacheKey, { results, timestamp: Date.now() });
+      if (ytSearchCache.size > 100) {
+        const oldestKey = ytSearchCache.keys().next().value;
+        ytSearchCache.delete(oldestKey);
       }
+    }
 
-      try {
-        const parsed = parseYtDlpJson(stdout);
-        const results = (parsed.entries || []).map(entry => {
-          const thumb = entry.thumbnails && entry.thumbnails.length 
-            ? entry.thumbnails[entry.thumbnails.length - 1].url 
-            : `https://i.ytimg.com/vi/${entry.id}/hqdefault.jpg`;
+    // Annotate results that are already cached in DB for instant playback
+    const ids = results.map(r => r.id);
+    let cachedMap = {};
+    if (ids.length > 0) {
+      const { data: existingRows } = await supabase
+        .from('songs')
+        .select('*')
+        .in('youtube_id', ids);
+      (existingRows || []).forEach(row => {
+        cachedMap[row.youtube_id] = row;
+      });
+    }
 
-          return {
-            id: entry.id,
-            title: entry.title || 'Untitled',
-            artist: entry.uploader || entry.channel || 'Unknown Artist',
-            duration: Math.round(entry.duration || 0),
-            thumbnail: thumb,
-            url: `https://www.youtube.com/watch?v=${entry.id}`
-          };
-        }).filter(item => item.id);
+    const enriched = results.map(r => ({
+      ...r,
+      is_cached: Boolean(cachedMap[r.id]),
+      cached_song: cachedMap[r.id] || null
+    }));
 
-        res.json({ success: true, count: results.length, query, results });
-      } catch (parseErr) {
-        res.status(500).json({ success: false, error: 'Failed to parse search results' });
-      }
-    });
+    res.json({ success: true, count: enriched.length, query, results: enriched });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -241,7 +274,10 @@ app.post('/api/youtube/play', async (req, res) => {
       return res.json({ success: true, is_cached: true, song: existing });
     }
 
-    // 2. If not, auto-process into Storage
+    // 2. Ensure cloud cookies are loaded before downloading
+    await ensureCookiesInitialized();
+
+    // 3. Auto-process into Storage (fast native M4A without FFmpeg re-encode)
     const youtubeUrl = `https://www.youtube.com/watch?v=${videoId}`;
     const dlResult = await processYoutubeSong(youtubeUrl, 'on_demand_search', {
       videoId,
@@ -252,7 +288,11 @@ app.post('/api/youtube/play', async (req, res) => {
     });
 
     if (dlResult.song) {
-      return res.json({ success: true, is_cached: false, song: dlResult.song });
+      return res.json({
+        success: true,
+        is_cached: dlResult.status === 'already_exists',
+        song: dlResult.song
+      });
     }
 
     res.status(500).json({ success: false, error: 'Could not process audio' });

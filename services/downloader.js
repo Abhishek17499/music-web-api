@@ -64,6 +64,15 @@ async function ensureCookiesInitialized() {
   await cookiesReadyPromise;
 }
 
+function getFastYtExtraArgs() {
+  let args = '--js-runtimes node --remote-components ejs:github';
+  if (fs.existsSync(COOKIES_PATH)) {
+    args += ` --cookies "${COOKIES_PATH}"`;
+  }
+  args += ' --extractor-args "youtube:player_client=tv_samsung"';
+  return args;
+}
+
 function getYtExtraArgs() {
   let args = '--js-runtimes node --remote-components ejs:github';
   if (fs.existsSync(COOKIES_PATH)) {
@@ -72,6 +81,8 @@ function getYtExtraArgs() {
   args += ' --extractor-args "youtube:player_client=tv_samsung,visionos,web_embedded,web"';
   return args;
 }
+
+const inFlightDownloads = new Map();
 
 function runCommand(cmd) {
   return new Promise((resolve, reject) => {
@@ -84,95 +95,151 @@ function runCommand(cmd) {
   });
 }
 
+async function downloadCoverBuffer(rawThumbnailUrl) {
+  if (!rawThumbnailUrl) return null;
+  try {
+    const res = await fetch(rawThumbnailUrl);
+    if (!res.ok) return null;
+    const buffer = await res.arrayBuffer();
+    return Buffer.from(buffer);
+  } catch (err) {
+    console.warn(`[Downloader] Thumbnail download failed: ${err.message}`);
+    return null;
+  }
+}
+
 /**
- * Process a single video
+ * Download native M4A (0s FFmpeg CPU conversion) using single fast client first,
+ * falling back to multi-client MP3 transcode only if needed.
+ */
+async function downloadFastAudio(videoId) {
+  const m4aPath = path.join(TEMP_DIR, `${videoId}.m4a`);
+  const mp3Path = path.join(TEMP_DIR, `${videoId}.mp3`);
+  const outTemplate = path.join(TEMP_DIR, `${videoId}.%(ext)s`);
+
+  const fastCmd = `${YT_BIN} ${getFastYtExtraArgs()} -f "140/ba[ext=m4a]" -o "${outTemplate}" --no-playlist "https://www.youtube.com/watch?v=${videoId}"`;
+  try {
+    console.log(`[Downloader] Fast M4A download for ${videoId}...`);
+    await runCommand(fastCmd);
+    if (fs.existsSync(m4aPath)) {
+      return { filePath: m4aPath, fileName: `${videoId}.m4a`, contentType: 'audio/mp4' };
+    }
+  } catch (fastErr) {
+    console.warn(`[Downloader] Fast M4A path fell back for ${videoId}: ${fastErr.message.split('\n')[0]}`);
+  }
+
+  const fallbackCmd = `${YT_BIN} ${getYtExtraArgs()} -f "ba/b" -x --audio-format mp3 --audio-quality 5 -o "${outTemplate}" --no-playlist "https://www.youtube.com/watch?v=${videoId}"`;
+  console.log(`[Downloader] Fallback MP3 download for ${videoId}...`);
+  await runCommand(fallbackCmd);
+  return { filePath: mp3Path, fileName: `${videoId}.mp3`, contentType: 'audio/mpeg' };
+}
+
+/**
+ * Process a single video (deduplicated per videoId)
  */
 async function processSingleVideo(videoId, title, artist, duration, rawThumbnailUrl, source = 'manual') {
-  // Check if song already exists in DB
-  const { data: existing } = await supabase
-    .from('songs')
-    .select('id')
-    .eq('youtube_id', videoId)
-    .single();
-
-  if (existing) {
-    console.log(`[Downloader] Song already exists: ${videoId} (${title})`);
-    return { status: 'already_exists', id: existing.id, title };
+  if (inFlightDownloads.has(videoId)) {
+    console.log(`[Downloader] Joining existing in-flight download for ${videoId}...`);
+    return inFlightDownloads.get(videoId);
   }
 
-  // Skip long jukeboxes / full movies (more than 12 minutes) to prevent storage waste
-  if (duration > 720) {
-    console.log(`[Downloader] Skipping long mix/jukebox (>12 mins): "${title}" (${duration}s)`);
-    return { status: 'skipped', reason: 'Duration exceeds 12 minutes', title };
-  }
+  const jobPromise = (async () => {
+    // Check if song already exists in DB
+    const { data: existing } = await supabase
+      .from('songs')
+      .select('*')
+      .eq('youtube_id', videoId)
+      .single();
 
-  // 1. Download Optimized MP3 (128kbps - only ~2.5 MB per song!)
-  const audioFilePath = path.join(TEMP_DIR, `${videoId}.mp3`);
-  const downloadAudioCmd = `${YT_BIN} ${getYtExtraArgs()} -f "ba/b" -x --audio-format mp3 --audio-quality 5 -o "${path.join(TEMP_DIR, `${videoId}.%(ext)s`)}" --no-playlist "https://www.youtube.com/watch?v=${videoId}"`;
-  console.log(`[Downloader] Downloading optimized audio for ${videoId}...`);
-  await runCommand(downloadAudioCmd);
-
-  // 2. Download Thumbnail
-  const coverFilePath = path.join(TEMP_DIR, `${videoId}_cover.jpg`);
-  if (rawThumbnailUrl) {
-    try {
-      const res = await fetch(rawThumbnailUrl);
-      const buffer = await res.arrayBuffer();
-      fs.writeFileSync(coverFilePath, Buffer.from(buffer));
-    } catch (err) {
-      console.warn(`[Downloader] Thumbnail download failed: ${err.message}`);
+    if (existing) {
+      console.log(`[Downloader] Song already exists: ${videoId} (${title})`);
+      return { status: 'already_exists', id: existing.id, title, song: existing };
     }
-  }
 
-  // 3. Upload Audio to Storage (Supabase or Cloudflare)
-  console.log(`[Downloader] Uploading audio to Storage...`);
-  const audioBuffer = fs.readFileSync(audioFilePath);
-  const audioResult = await uploadFile(`${videoId}.mp3`, audioBuffer, 'audio/mpeg', 'audio');
-
-  // 4. Upload Cover to Storage
-  let thumbnailPublicUrl = rawThumbnailUrl || '';
-  if (fs.existsSync(coverFilePath)) {
-    try {
-      const coverBuffer = fs.readFileSync(coverFilePath);
-      const coverResult = await uploadFile(`${videoId}.jpg`, coverBuffer, 'image/jpeg', 'covers');
-      thumbnailPublicUrl = coverResult.url;
-    } catch (e) {
-      console.warn(`[Downloader] Cover upload warning: ${e.message}`);
+    // Skip long jukeboxes / full movies (more than 12 minutes) to prevent storage waste
+    if (duration > 720) {
+      console.log(`[Downloader] Skipping long mix/jukebox (>12 mins): "${title}" (${duration}s)`);
+      return { status: 'skipped', reason: 'Duration exceeds 12 minutes', title };
     }
-  }
 
-  // 5. Insert record into Supabase Database
-  console.log(`[Downloader] Inserting song into Supabase DB...`);
-  const { data: newSong, error: dbError } = await supabase
-    .from('songs')
-    .insert([
-      {
-        title,
-        artist: artist || 'Unknown Artist',
-        album: 'YouTube Track',
-        duration: duration || 0,
-        audio_url: audioResult.url,
-        thumbnail_url: thumbnailPublicUrl,
-        youtube_id: videoId,
-        source: source,
-        status: 'published'
-      }
-    ])
-    .select()
-    .single();
+    const isOnDemand = source === 'on_demand_search';
 
-  if (dbError) {
-    throw new Error(`DB Insert failed: ${dbError.message}`);
-  }
+    // 1. Download audio (and cover in parallel when needed synchronously)
+    const [audioMeta, coverBuffer] = await Promise.all([
+      downloadFastAudio(videoId),
+      isOnDemand ? Promise.resolve(null) : downloadCoverBuffer(rawThumbnailUrl)
+    ]);
 
-  // Cleanup temp files
-  try {
-    if (fs.existsSync(audioFilePath)) fs.unlinkSync(audioFilePath);
-    if (fs.existsSync(coverFilePath)) fs.unlinkSync(coverFilePath);
-  } catch (cleanErr) {}
+    // 2. Upload Audio (and Cover in parallel when present)
+    console.log(`[Downloader] Uploading ${audioMeta.fileName} to Storage...`);
+    const audioBuffer = fs.readFileSync(audioMeta.filePath);
 
-  console.log(`[Downloader] Successfully completed & saved: ${title}`);
-  return { status: 'success', song: newSong };
+    let audioResult;
+    let thumbnailPublicUrl = rawThumbnailUrl || '';
+
+    if (coverBuffer) {
+      const [aRes, cRes] = await Promise.all([
+        uploadFile(audioMeta.fileName, audioBuffer, audioMeta.contentType, 'audio'),
+        uploadFile(`${videoId}.jpg`, coverBuffer, 'image/jpeg', 'covers').catch(e => {
+          console.warn(`[Downloader] Cover upload warning: ${e.message}`);
+          return null;
+        })
+      ]);
+      audioResult = aRes;
+      if (cRes && cRes.url) thumbnailPublicUrl = cRes.url;
+    } else {
+      audioResult = await uploadFile(audioMeta.fileName, audioBuffer, audioMeta.contentType, 'audio');
+    }
+
+    // 3. Insert record into Supabase Database
+    console.log(`[Downloader] Inserting song into Supabase DB...`);
+    const { data: newSong, error: dbError } = await supabase
+      .from('songs')
+      .insert([
+        {
+          title,
+          artist: artist || 'Unknown Artist',
+          album: 'YouTube Track',
+          duration: duration || 0,
+          audio_url: audioResult.url,
+          thumbnail_url: thumbnailPublicUrl,
+          youtube_id: videoId,
+          source: source,
+          status: 'published'
+        }
+      ])
+      .select()
+      .single();
+
+    if (dbError) {
+      throw new Error(`DB Insert failed: ${dbError.message}`);
+    }
+
+    // Cleanup temp audio file immediately
+    try {
+      if (fs.existsSync(audioMeta.filePath)) fs.unlinkSync(audioMeta.filePath);
+    } catch (cleanErr) {}
+
+    // For on-demand requests, upload cover in background and update DB row asynchronously
+    if (isOnDemand && rawThumbnailUrl && newSong) {
+      downloadCoverBuffer(rawThumbnailUrl)
+        .then(buf => buf ? uploadFile(`${videoId}.jpg`, buf, 'image/jpeg', 'covers') : null)
+        .then(cRes => {
+          if (cRes && cRes.url) {
+            return supabase.from('songs').update({ thumbnail_url: cRes.url }).eq('id', newSong.id);
+          }
+        })
+        .catch(e => console.warn(`[Downloader] Background cover warning: ${e.message}`));
+    }
+
+    console.log(`[Downloader] Successfully completed & saved: ${title}`);
+    return { status: 'success', song: newSong };
+  })().finally(() => {
+    inFlightDownloads.delete(videoId);
+  });
+
+  inFlightDownloads.set(videoId, jobPromise);
+  return jobPromise;
 }
 
 /**
